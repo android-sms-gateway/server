@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- **Push send timeout** — the push timeout now applies to each message individually instead of the whole batch, so one slow recipient no longer times out the other notifications. `FCM__TIMEOUT_SECONDS` sets the per-message limit and is raised to a minimum of 10 seconds (previously 1 second). Messages in a batch are sent concurrently, up to 20 at a time, and tokens rejected as unregistered are blacklisted immediately instead of being retried.
+
+## [1.54.1] - 2026-12-10
+
+### Bug Fixes
+
 - **Server-sent event proxy buffering** — `GET /api/mobile/v1/events` now sends `X-Accel-Buffering: no`, asking NGINX-style reverse proxies not to buffer event streams.
 
 ## [1.54.0] - 2026-12-01
