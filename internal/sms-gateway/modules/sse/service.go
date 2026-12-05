@@ -120,6 +120,7 @@ func (s *Service) Close(_ context.Context) error {
 func (s *Service) Handler(deviceID string, c *fiber.Ctx) error {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
+	c.Set("X-Accel-Buffering", "no")
 	c.Set("Connection", "keep-alive")
 	c.Set("Transfer-Encoding", "chunked")
 
