@@ -78,17 +78,17 @@ func (c *Client) Send(ctx context.Context, messages []client.Message) ([]error, 
 			sendCtx, cancel := context.WithTimeout(ctx, c.timeout)
 			defer cancel()
 
-			_, err := c.client.Send(sendCtx, newMessage(data, message.Token, message.TokenType))
-			if err == nil {
+			_, sendErr := c.client.Send(sendCtx, newMessage(data, message.Token, message.TokenType))
+			if sendErr == nil {
 				return nil
 			}
 
-			if messaging.IsUnregistered(err) {
-				errs[i] = fmt.Errorf("%w: failed to send message: %w", client.ErrPermanent, err)
+			if messaging.IsUnregistered(sendErr) {
+				errs[i] = fmt.Errorf("%w: failed to send message: %w", client.ErrPermanent, sendErr)
 				return nil
 			}
 
-			errs[i] = fmt.Errorf("failed to send message: %w", err)
+			errs[i] = fmt.Errorf("failed to send message: %w", sendErr)
 			return nil
 		})
 	}
