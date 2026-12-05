@@ -17,18 +17,7 @@ import (
 const (
 	cachePrefixEvents    = "events:"
 	cachePrefixBlacklist = "blacklist:"
-
-	defaultDebounce = 5 * time.Second
 )
-
-type Config struct {
-	Mode Mode
-
-	ClientOptions map[string]string
-
-	Debounce time.Duration
-	Timeout  time.Duration
-}
 
 type Service struct {
 	config Config
@@ -58,8 +47,7 @@ func New(
 		return nil, fmt.Errorf("failed to create blacklist cache: %w", err)
 	}
 
-	config.Timeout = max(config.Timeout, time.Second)
-	config.Debounce = max(config.Debounce, defaultDebounce)
+	config = config.normalize()
 
 	return &Service{
 		config: config,

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/push/client"
@@ -32,7 +33,7 @@ func TestClientSendCarriesTokenType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := upstream.New(map[string]string{"upstream_base_url": srv.URL})
+	c, err := upstream.New(map[string]string{"upstream_base_url": srv.URL}, time.Second)
 	if err != nil {
 		t.Fatalf("failed to create client: %v", err)
 	}
@@ -88,7 +89,7 @@ func TestClientSendOmitsLegacyTokenType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := upstream.New(map[string]string{"upstream_base_url": srv.URL})
+	c, err := upstream.New(map[string]string{"upstream_base_url": srv.URL}, time.Second)
 	if err != nil {
 		t.Fatalf("failed to create client: %v", err)
 	}
