@@ -17,11 +17,13 @@ func newClient(config Config) (client.Client, error) {
 		err error
 	)
 
+	config = config.normalize()
+
 	switch config.Mode {
 	case ModeFCM:
-		c, err = fcm.New(config.ClientOptions)
+		c, err = fcm.New(config.ClientOptions, config.Timeout)
 	case ModeUpstream:
-		c, err = upstream.New(config.ClientOptions)
+		c, err = upstream.New(config.ClientOptions, config.Timeout)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPushMode, config.Mode)
 	}

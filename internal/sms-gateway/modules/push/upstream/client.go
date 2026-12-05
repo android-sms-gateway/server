@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/push/client"
@@ -25,14 +26,16 @@ var ErrInvalidResponse = errors.New("invalid response")
 
 type Client struct {
 	options map[string]string
+	timeout time.Duration
 
 	client *http.Client
 	mux    sync.Mutex
 }
 
-func New(options map[string]string) (*Client, error) {
+func New(options map[string]string, timeout time.Duration) (*Client, error) {
 	return &Client{
 		options: options,
+		timeout: timeout,
 		client:  nil,
 		mux:     sync.Mutex{},
 	}, nil
@@ -46,7 +49,7 @@ func (c *Client) Open(_ context.Context) error {
 		return nil
 	}
 
-	c.client = &http.Client{}
+	c.client = &http.Client{Timeout: c.timeout}
 
 	return nil
 }

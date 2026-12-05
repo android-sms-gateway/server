@@ -102,7 +102,7 @@ configs:
         database: sms
       fcm:
         credentials_json: "{}"
-        timeout_seconds: 1
+        timeout_seconds: 10
         debounce_seconds: 5
 
 volumes:

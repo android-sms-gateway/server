@@ -25,6 +25,11 @@ func normalizeTokenType(tokenType smsgateway.PushTokenType) smsgateway.PushToken
 	return tokenType
 }
 
+type failedEvent struct {
+	wrapper *eventWrapper
+	err     error
+}
+
 type eventWrapper struct {
 	Token     string                   `json:"token"`
 	TokenType smsgateway.PushTokenType `json:"tokenType,omitempty"`

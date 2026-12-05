@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -17,18 +18,7 @@ import (
 const (
 	cachePrefixEvents    = "events:"
 	cachePrefixBlacklist = "blacklist:"
-
-	defaultDebounce = 5 * time.Second
 )
-
-type Config struct {
-	Mode Mode
-
-	ClientOptions map[string]string
-
-	Debounce time.Duration
-	Timeout  time.Duration
-}
 
 type Service struct {
 	config Config
@@ -58,8 +48,7 @@ func New(
 		return nil, fmt.Errorf("failed to create blacklist cache: %w", err)
 	}
 
-	config.Timeout = max(config.Timeout, time.Second)
-	config.Debounce = max(config.Debounce, defaultDebounce)
+	config = config.normalize()
 
 	return &Service{
 		config: config,
@@ -91,13 +80,16 @@ func (s *Service) Run(ctx context.Context) {
 
 // Enqueue adds the data to the cache and immediately sends all messages if the debounce is 0.
 func (s *Service) Enqueue(token string, tokenType smsgateway.PushTokenType, event Event) error {
-	ctx, cancel := context.WithTimeout(context.Background(), s.config.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), cacheTimeout)
 	defer cancel()
 
 	blacklistKey := string(normalizeTokenType(tokenType)) + ":" + token
 	if _, err := s.blacklist.Get(ctx, blacklistKey); err == nil {
 		s.metrics.IncBlacklist(BlacklistOperationSkipped)
-		s.logger.Debug("Skipping blacklisted token", zap.String("token", token))
+		s.logger.Debug("Skipping blacklisted token",
+			zap.String("token", token),
+			zap.String("event", string(event.Type)),
+		)
 		return nil
 	}
 
@@ -167,9 +159,7 @@ func (s *Service) sendAll(ctx context.Context) {
 
 	s.logger.Info("sending messages", zap.Int("total", totalMessages))
 
-	sendCtx, cancel := context.WithTimeout(ctx, s.config.Timeout)
-	defer cancel()
-	errs, err := s.client.Send(sendCtx, messages)
+	errs, err := s.client.Send(ctx, messages)
 	if len(errs) == 0 && err == nil {
 		s.logger.Info("messages sent successfully", zap.Int("total", totalMessages))
 		return
@@ -178,21 +168,27 @@ func (s *Service) sendAll(ctx context.Context) {
 	if err != nil {
 		s.metrics.IncError(totalMessages)
 		s.logger.Error("failed to send messages", zap.Int("total", totalMessages), zap.Error(err))
-		s.retry(ctx, wrappers)
+
+		failed := make([]failedEvent, 0, len(wrappers))
+		for _, wrapper := range wrappers {
+			failed = append(failed, failedEvent{wrapper: wrapper, err: err})
+		}
+		s.retry(ctx, failed)
 		return
 	}
 
-	failed := lo.Filter(
-		wrappers,
-		func(item *eventWrapper, index int) bool {
-			if sendErr := errs[index]; sendErr != nil {
-				s.logger.Error("failed to send message", zap.String("token", item.Token), zap.Error(sendErr))
-				return true
-			}
+	failed := make([]failedEvent, 0, len(errs))
+	for index, sendErr := range errs {
+		if sendErr == nil {
+			continue
+		}
 
-			return false
-		},
-	)
+		s.logger.Error("failed to send message",
+			zap.String("token", wrappers[index].Token),
+			zap.Error(sendErr),
+		)
+		failed = append(failed, failedEvent{wrapper: wrappers[index], err: sendErr})
+	}
 
 	if len(failed) == 0 {
 		return
@@ -204,38 +200,64 @@ func (s *Service) sendAll(ctx context.Context) {
 	s.retry(ctx, failed)
 }
 
-func (s *Service) retry(ctx context.Context, events []*eventWrapper) {
-	for _, wrapper := range events {
-		blacklistKey := string(normalizeTokenType(wrapper.TokenType)) + ":" + wrapper.Token
+func (s *Service) retry(ctx context.Context, events []failedEvent) {
+	for _, item := range events {
+		if errors.Is(item.err, client.ErrPermanent) {
+			s.blacklistToken(ctx, item.wrapper, item.err)
+			continue
+		}
 
-		wrapper.Retries++
-
-		if wrapper.Retries >= maxRetries {
-			if err := s.blacklist.Set(ctx, blacklistKey, []byte{}, cache.WithTTL(blacklistTimeout)); err != nil {
-				s.logger.Warn("failed to blacklist", zap.String("token", wrapper.Token), zap.Error(err))
-				continue
-			}
-
-			s.metrics.IncBlacklist(BlacklistOperationAdded)
-			s.logger.Warn("retries exceeded, blacklisting token",
-				zap.String("token", wrapper.Token),
-				zap.Duration("ttl", blacklistTimeout),
+		item.wrapper.Retries++
+		if item.wrapper.Retries >= maxRetries {
+			s.metrics.IncError(1)
+			s.logger.Error("dropping push event after retries",
+				zap.String("token", item.wrapper.Token),
+				zap.String("event", string(item.wrapper.Event.Type)),
+				zap.Int("retries", item.wrapper.Retries),
+				zap.Error(item.err),
 			)
 			continue
 		}
 
-		wrapperData, err := wrapper.serialize()
-		if err != nil {
-			s.metrics.IncError(1)
-			s.logger.Error("failed to serialize event wrapper", zap.Error(err))
-			continue
-		}
-
-		if setErr := s.events.SetOrFail(ctx, wrapper.key(), wrapperData); setErr != nil {
-			s.logger.Warn("failed to set message to cache", zap.String("key", wrapper.key()), zap.Error(setErr))
-			continue
-		}
-
-		s.metrics.IncRetry()
+		s.requeue(ctx, item.wrapper)
 	}
+}
+
+func (s *Service) blacklistToken(ctx context.Context, wrapper *eventWrapper, reason error) {
+	blacklistKey := string(normalizeTokenType(wrapper.TokenType)) + ":" + wrapper.Token
+
+	setCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
+
+	if err := s.blacklist.Set(setCtx, blacklistKey, []byte{}, cache.WithTTL(blacklistTimeout)); err != nil {
+		s.logger.Warn("failed to blacklist", zap.String("token", wrapper.Token), zap.Error(err))
+		return
+	}
+
+	s.metrics.IncBlacklist(BlacklistOperationAdded)
+	s.logger.Warn("blacklisting token",
+		zap.String("token", wrapper.Token),
+		zap.String("event", string(wrapper.Event.Type)),
+		zap.Duration("ttl", blacklistTimeout),
+		zap.Error(reason),
+	)
+}
+
+func (s *Service) requeue(ctx context.Context, wrapper *eventWrapper) {
+	wrapperData, err := wrapper.serialize()
+	if err != nil {
+		s.metrics.IncError(1)
+		s.logger.Error("failed to serialize event wrapper", zap.Error(err))
+		return
+	}
+
+	setCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
+
+	if setErr := s.events.SetOrFail(setCtx, wrapper.key(), wrapperData); setErr != nil {
+		s.logger.Warn("failed to set message to cache", zap.String("key", wrapper.key()), zap.Error(setErr))
+		return
+	}
+
+	s.metrics.IncRetry()
 }
