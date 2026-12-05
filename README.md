@@ -29,7 +29,7 @@ Backend for the SMSGate ecosystem: a REST API that dispatches SMS/MMS through co
 
 ## 📖 About
 
-SMSGate Server is the backend of the SMSGate ecosystem. It accepts SMS/MMS dispatch requests through a REST API, routes them to connected Android devices over Firebase Cloud Messaging, and tracks delivery state. It runs in two modes: public (anonymous device registration, used at [api.sms-gate.app](https://api.sms-gate.app)) and private (token-protected registration, push relayed through the upstream). Deep docs: https://docs.sms-gate.app/.
+SMSGate Server is the backend of the SMSGate ecosystem. It accepts SMS/MMS dispatch requests through a REST API, routes them to connected Android devices over Firebase Cloud Messaging, and tracks delivery state. It runs in two modes: public (anonymous device registration, used at [api.sms-gate.app](https://api.sms-gate.app)) and private (new accounts require the private token, existing accounts enroll additional devices with their credentials, push relayed through the upstream). Deep docs: https://docs.sms-gate.app/.
 
 ## ⭐ Features
 

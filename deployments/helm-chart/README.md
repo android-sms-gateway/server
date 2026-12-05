@@ -56,7 +56,7 @@ The following table lists the configurable parameters of the SMSGate chart and t
 | `database.existingSecret.passwordKey`                             | Existing secret password key                     | `""`                                                                                |
 | `database.name`                                 | Database name                         | `sms`                                                                               |
 | `database.deployInternal`                       | Deploy internal MariaDB               | `true`                                                                              |
-| `gateway.privateToken`                          | Private token for device registration | `""`                                                                                |
+| `gateway.privateToken`                          | Private-mode token required to create new accounts | `""`                                                                                |
 | `gateway.fcmCredentials`                        | Firebase Cloud Messaging credentials  | `""`                                                                                |
 | `gateway.config.enabled`                        | Enable config file mounting           | `false`                                                                             |
 | `gateway.config.existingConfigMap`              | Existing ConfigMap to use             | `""`                                                                                |
@@ -144,7 +144,7 @@ gateway:
 ## Notes
 
 - The application health endpoint is available at `/health`
-- When using private mode, you must set `gateway.privateToken`
+- When using private mode, you must set `gateway.privateToken`; it gates new account creation, while existing accounts enroll devices with their credentials
 - For production use, always set secure passwords and enable TLS
 - The chart supports persistent storage for the internal MariaDB database
 - The config file mounting feature is optional and can be enabled by setting `gateway.config.enabled` to `true`
