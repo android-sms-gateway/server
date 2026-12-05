@@ -16,8 +16,8 @@ database: # database
 ## Server Config ##
 
 gateway: # gateway config
-  mode: private # gateway mode (public - allow anonymous device registration, private - protected registration) [GATEWAY__MODE]
-  private_token: 123456789 # access token for device registration in private mode [GATEWAY__PRIVATE_TOKEN]
+  mode: private # gateway mode (public - allow anonymous device registration, private - token required to create new accounts) [GATEWAY__MODE]
+  private_token: 123456789 # private-mode token required to create new accounts; existing accounts register additional devices with their credentials [GATEWAY__PRIVATE_TOKEN]
   upstream_url: https://api.sms-gate.app/upstream/v1 # upstream server URL for private-mode push notifications [GATEWAY__UPSTREAM_URL]
 http: # http server config
   listen: 127.0.0.1:3000 # listen address [HTTP__LISTEN]
