@@ -154,7 +154,7 @@ func (h *mobileHandler) getDevice(device devices.Device, c *fiber.Ctx) error {
 }
 
 //	@Summary		Register device
-//	@Description	Registers new device for new or existing user. Returns user credentials only for new users
+//	@Description	Registers new device for new or existing user. New users require the private token in private mode; existing users authenticate with their credentials. Returns user credentials only for new users
 //	@Security		ApiAuth
 //	@Security		UserCode
 //	@Security		ServerKey
