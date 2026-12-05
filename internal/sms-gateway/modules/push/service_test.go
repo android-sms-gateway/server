@@ -20,11 +20,12 @@ const attempts = 3
 var errTemporary = errors.New("temporary")
 
 type fakeClient struct {
-	mu        sync.Mutex
-	deadline  time.Duration
-	sent      map[string]int
-	failures  map[string]int
-	permanent map[string]bool
+	mu          sync.Mutex
+	hasDeadline bool
+	deadline    time.Duration
+	sent        map[string]int
+	failures    map[string]int
+	permanent   map[string]bool
 }
 
 func (c *fakeClient) Open(context.Context) error {
@@ -37,6 +38,7 @@ func (c *fakeClient) Close(context.Context) error {
 
 func (c *fakeClient) Send(ctx context.Context, messages []client.Message) ([]error, error) {
 	if deadline, ok := ctx.Deadline(); ok {
+		c.hasDeadline = true
 		c.deadline = time.Until(deadline)
 	}
 
@@ -91,7 +93,7 @@ func enqueue(t *testing.T, svc *push.Service, token string) {
 	}
 }
 
-func TestSendAllUsesBatchDeadline(t *testing.T) {
+func TestSendAllDoesNotSetBatchDeadline(t *testing.T) {
 	t.Parallel()
 
 	c := newFakeClient()
@@ -100,8 +102,8 @@ func TestSendAllUsesBatchDeadline(t *testing.T) {
 	enqueue(t, svc, "token")
 	push.SendAllForTest(svc, context.Background())
 
-	if c.deadline < 25*time.Second {
-		t.Errorf("send deadline = %v, want batch guard (~30s), not the per-message timeout", c.deadline)
+	if c.hasDeadline {
+		t.Errorf("send deadline = %v, want no batch deadline", c.deadline)
 	}
 	if c.sent["token"] != 1 {
 		t.Errorf("send attempts = %d, want 1", c.sent["token"])

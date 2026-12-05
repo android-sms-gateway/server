@@ -159,9 +159,7 @@ func (s *Service) sendAll(ctx context.Context) {
 
 	s.logger.Info("sending messages", zap.Int("total", totalMessages))
 
-	sendCtx, cancel := context.WithTimeout(ctx, batchTimeout)
-	defer cancel()
-	errs, err := s.client.Send(sendCtx, messages)
+	errs, err := s.client.Send(ctx, messages)
 	if len(errs) == 0 && err == nil {
 		s.logger.Info("messages sent successfully", zap.Int("total", totalMessages))
 		return
