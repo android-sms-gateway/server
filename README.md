@@ -92,7 +92,7 @@ make db-upgrade # apply migrations
 
 ## ⚙️ Configuration
 
-Configuration lives in [configs/config.example.yml](configs/config.example.yml); every key can be overridden by env vars using `SECTION__KEY` (e.g. `DATABASE__HOST`, `GATEWAY__MODE`). Key sections: `database`, `gateway`, `http`, `fcm`, `sse`, `messages`, `cache`, `pubsub`, `jwt`, `otp`, plus `tasks` (worker only).
+A starter configuration template lives in [configs/config.example.yml](configs/config.example.yml); copy it to `configs/config.yml`. Every key can be overridden by env vars using `SECTION__KEY` (e.g. `DATABASE__HOST`, `GATEWAY__MODE`). Key sections: `database`, `gateway`, `http`, `fcm`, `sse`, `messages`, `cache`, `pubsub`, `jwt`, `otp`, plus `tasks` (worker only).
 
 ```bash
 export GATEWAY__MODE=private
@@ -101,7 +101,7 @@ export DATABASE__HOST=localhost
 export HTTP__LISTEN=0.0.0.0:3000
 ```
 
-See [configs/config.example.yml](configs/config.example.yml) for all options and [.env.example](.env.example) for every supported environment variable.
+See [configs/config.example.yml](configs/config.example.yml) for starter configuration and [.env.example](.env.example) for every supported environment variable.
 
 ### Worker Tasks
 
