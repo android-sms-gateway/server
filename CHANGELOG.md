@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **Server-sent event proxy buffering** — `GET /api/mobile/v1/events` now sends `X-Accel-Buffering: no`, asking NGINX-style reverse proxies not to buffer event streams.
+
+## [1.54.0] - 2026-12-01
+
+### New Features
+
+#### Firebase Cloud Messaging
+
+- **Firebase Installation ID push targets** — `POST /api/mobile/v1/device` and `PATCH /api/mobile/v1/device` accept optional `pushTokenType`: `token` for legacy FCM registration tokens or `fid` for Firebase Installation IDs. When `pushToken` is supplied, omitted `pushTokenType` uses `token`. Requires migration `20261127000000` (`make db-upgrade`), which adds `devices.push_token_type`.
+
+## [1.53.0] - 2026-11-27
+
 ### New Features
 
 #### Device state
