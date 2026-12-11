@@ -168,7 +168,7 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 		return fiber.NewError(fiber.StatusBadRequest, "invalid partId")
 	}
 
-	att, err := h.inboxSvc.GetAttachment(c.Context(), userID, id, partID)
+	att, stream, err := h.inboxSvc.GetAttachment(c.Context(), userID, id, partID)
 	if err != nil {
 		if errors.Is(err, inbox.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "attachment not found")
@@ -180,5 +180,12 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, att.Name))
 	c.Set("Content-Type", att.ContentType)
 
+	if stream != nil {
+		// The response writer streams the blob and closes it after the write.
+		if sendErr := c.SendStream(stream); sendErr != nil {
+			return fmt.Errorf("failed to stream attachment: %w", sendErr)
+		}
+		return nil
+	}
 	return c.Send(att.Data)
 }
