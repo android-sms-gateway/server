@@ -54,6 +54,7 @@ func newAttachmentModel(input AttachmentInput) attachmentModel {
 		Name:        input.Name,
 		Size:        input.Size,
 		Data:        input.Data,
+		StorageKey:  input.StorageKey,
 	}
 }
 
@@ -84,13 +85,14 @@ func (m *messageModel) toDomain() Message {
 }
 
 type attachmentModel struct {
-	ID          uint64 `gorm:"primaryKey;type:BIGINT UNSIGNED;autoIncrement"`
-	MessageID   uint64 `gorm:"not null;type:BIGINT UNSIGNED;uniqueIndex:unq_inbox_att_msg_part,priority:1"`
-	PartID      int64  `gorm:"not null;type:BIGINT;uniqueIndex:unq_inbox_att_msg_part,priority:2"`
-	ContentType string `gorm:"not null;type:varchar(128)"`
-	Name        string `gorm:"not null;type:varchar(512)"`
-	Size        *int64 `gorm:"type:BIGINT"`
-	Data        []byte `gorm:"not null;type:LONGBLOB"`
+	ID          uint64  `gorm:"primaryKey;type:BIGINT UNSIGNED;autoIncrement"`
+	MessageID   uint64  `gorm:"not null;type:BIGINT UNSIGNED;uniqueIndex:unq_inbox_att_msg_part,priority:1"`
+	PartID      int64   `gorm:"not null;type:BIGINT;uniqueIndex:unq_inbox_att_msg_part,priority:2"`
+	ContentType string  `gorm:"not null;type:varchar(128)"`
+	Name        string  `gorm:"not null;type:varchar(512)"`
+	Size        *int64  `gorm:"type:BIGINT"`
+	Data        []byte  `gorm:"type:LONGBLOB"`
+	StorageKey  *string `gorm:"type:varchar(512)"`
 }
 
 func (*attachmentModel) TableName() string {
@@ -105,6 +107,7 @@ func (m *attachmentModel) toDomain() Attachment {
 			Name:        m.Name,
 			Size:        m.Size,
 			Data:        m.Data,
+			StorageKey:  m.StorageKey,
 		},
 
 		ID: m.ID,

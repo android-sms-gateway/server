@@ -101,6 +101,7 @@ func toAttachmentInputs(atts []smsgateway.MobilePostInboxRequestItemAttachment) 
 			Name:        a.Name,
 			Size:        a.Size,
 			Data:        []byte(a.Data),
+			StorageKey:  nil,
 		})
 	}
 

@@ -27,6 +27,14 @@ type MessageBody struct {
 	CreatedAt   time.Time
 }
 
+// pendingPut is an attachment payload waiting to be written to the blob
+// store after its message row committed.
+type pendingPut struct {
+	msgIndex int
+	partID   int64
+	data     []byte
+}
+
 // MessageInput holds the data needed to create an inbox message.
 type MessageInput struct {
 	MessageBody
@@ -35,12 +43,15 @@ type MessageInput struct {
 }
 
 // AttachmentInput holds the data needed to create an inbox attachment.
+// Data holds the inline payload when StorageKey is nil; when StorageKey is set,
+// Data is nil and the payload lives in the blob store under that key.
 type AttachmentInput struct {
 	PartID      int64
 	ContentType string
 	Name        string
 	Size        *int64
 	Data        []byte
+	StorageKey  *string
 }
 
 // Message represents a stored inbox message.

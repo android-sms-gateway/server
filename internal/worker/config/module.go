@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/devices"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/inbox"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/messages"
@@ -78,6 +79,9 @@ func Module() fx.Option {
 					MaxAge:   time.Duration(cfg.Tasks.InboxCleanup.MaxAge),
 				},
 			}
+		}),
+		fx.Provide(func(cfg Config) storage.Config {
+			return storage.Config{URL: cfg.Storage.URL}
 		}),
 		fx.Provide(func(cfg Config) fiberfx.Config {
 			return fiberfx.Config{

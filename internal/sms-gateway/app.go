@@ -24,6 +24,7 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/otp"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/pubsub"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/users"
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/android-sms-gateway/server/pkg/health"
 	"github.com/capcom6/go-infra-fx/cli"
 	"github.com/capcom6/go-infra-fx/db"
@@ -48,6 +49,7 @@ func Module() fx.Option {
 		appconfig.Module(),
 		appdb.Module(),
 		openapi.Module(),
+		storage.Module(),
 		handlers.Module(),
 		users.Module(),
 		auth.Module(),
