@@ -1,0 +1,137 @@
+package storage_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/android-sms-gateway/server/internal/storage"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// TestNewStoreWithFSDriver pins that the filesystem backend is selected
+// only when it is asked for, and that the store it returns actually
+// round-trips.
+func TestNewStoreWithFSDriver(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, err := storage.NewStore(storage.Config{
+		URL: "file://" + t.TempDir(),
+	}, storage.NewMetrics(prometheus.NewRegistry()))
+	if err != nil {
+		t.Fatalf("NewStore(file): %v", err)
+	}
+
+	key := storage.Key(11, 2)
+	want := []byte("$rsa-oaep-aes-256-gcm$v=1$payload")
+	if putErr := store.Put(ctx, key, want); putErr != nil {
+		t.Fatalf("Put: %v", putErr)
+	}
+
+	rc, openErr := store.Open(ctx, key)
+	if openErr != nil {
+		t.Fatalf("Open: %v", openErr)
+	}
+	defer func() {
+		if cerr := rc.Close(); cerr != nil {
+			t.Errorf("Close: %v", cerr)
+		}
+	}()
+	got, readErr := io.ReadAll(rc)
+	if readErr != nil {
+		t.Fatalf("ReadAll: %v", readErr)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("round-trip mismatch: got %q, want %q", got, want)
+	}
+}
+
+// TestNewStoreFailsFastOnUnsupportedDriver pins that a valid s3 URL is
+// parsed and validated first, then rejected at construction because the
+// driver body lands in a later task. Silently falling back to the
+// filesystem store would write production data to an unconfigured
+// directory.
+func TestNewStoreFailsFastOnUnsupportedDriver(t *testing.T) {
+	t.Parallel()
+
+	store, err := storage.NewStore(storage.Config{
+		URL: "s3://blobs?region=eu-central-1",
+	}, storage.NewMetrics(prometheus.NewRegistry()))
+	if !errors.Is(err, storage.ErrUnsupportedDriver) {
+		t.Fatalf("NewStore(s3): err = %v, want ErrUnsupportedDriver", err)
+	}
+	if store != nil {
+		t.Fatalf("NewStore(s3): store = %v, want nil", store)
+	}
+	if err.Error() == "" {
+		t.Fatal("NewStore: error message must explain the rejected driver")
+	}
+}
+
+// TestNewStoreRejectsInvalidURL pins that an unusable blob-store URL -
+// empty, unknown scheme, s3 without a bucket - fails at construction
+// with the consumer error instead of guessing a backend.
+func TestNewStoreRejectsInvalidURL(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		url  string
+	}{
+		{name: "empty", url: ""},
+		{name: "unknown scheme", url: "gcs://blobs"},
+		{name: "s3 without bucket", url: "s3://?region=eu-central-1"},
+		{name: "empty file root", url: "file://"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store, err := storage.NewStore(storage.Config{
+				URL: tc.url,
+			}, storage.NewMetrics(prometheus.NewRegistry()))
+			if !errors.Is(err, storage.ErrInvalidConfig) {
+				t.Fatalf("NewStore(%q): err = %v, want ErrInvalidConfig", tc.url, err)
+			}
+			if store != nil {
+				t.Fatalf("NewStore(%q): store = %v, want nil", tc.url, store)
+			}
+		})
+	}
+}
+
+// TestNewStoreFSRequiresRoot pins that the filesystem backend still
+// validates its own settings when it is the selected driver: a file URL
+// without a directory is rejected.
+func TestNewStoreFSRequiresRoot(t *testing.T) {
+	t.Parallel()
+
+	if _, err := storage.NewStore(
+		storage.Config{URL: "file://"},
+		storage.NewMetrics(prometheus.NewRegistry()),
+	); err == nil {
+		t.Fatal("NewStore(file://): want error, got nil")
+	}
+}
+
+// TestNewStoreErrorOmitsSecret pins the redaction rule on the consumer
+// path: a rejected s3 URL carrying a known secret never leaks it through
+// the construction error.
+func TestNewStoreErrorOmitsSecret(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SUPERSECRETVALUE"
+	_, err := storage.NewStore(
+		storage.Config{URL: "s3://?access_key_id=AK&secret_access_key=" + secret},
+		storage.NewMetrics(prometheus.NewRegistry()),
+	)
+	if !errors.Is(err, storage.ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+	if err != nil && strings.Contains(err.Error(), secret) {
+		t.Fatalf("error text leaks the secret: %v", err)
+	}
+}

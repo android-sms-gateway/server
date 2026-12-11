@@ -10,6 +10,7 @@ type Config struct {
 	Tasks    Tasks           `yaml:"tasks"`
 	Database config.Database `yaml:"database"`
 	HTTP     config.HTTP     `yaml:"http"`
+	Storage  config.Storage  `yaml:"storage"` // attachment blob store location
 }
 
 type Tasks struct {
@@ -81,6 +82,9 @@ func Default() Config {
 		HTTP: config.HTTP{
 			Listen:  "127.0.0.1:3000",
 			Proxies: []string{},
+		},
+		Storage: config.Storage{
+			URL: "file://./data/attachments",
 		},
 	}
 }

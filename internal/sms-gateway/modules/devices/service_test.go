@@ -7,7 +7,6 @@ import (
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/devices"
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"gorm.io/driver/sqlite"
@@ -62,7 +61,7 @@ func newTestDevices(t *testing.T, svc *devices.Service, userID string) (devices.
 	require.NoError(t, err)
 
 	require.NoError(t, svc.Update(ctx, disabledDevice.ID, devices.DeviceUpdate{
-		State: lo.ToPtr(devices.DeviceStateDisabled),
+		State: new(devices.DeviceStateDisabled),
 	}))
 
 	return *enabledDevice, *disabledDevice
@@ -121,7 +120,7 @@ func TestReEnablingRestoresExplicitSelection(t *testing.T) {
 	_, disabled := newTestDevices(t, svc, userID)
 
 	require.NoError(t, svc.Update(ctx, disabled.ID, devices.DeviceUpdate{
-		State: lo.ToPtr(devices.DeviceStateActive),
+		State: new(devices.DeviceStateActive),
 	}))
 
 	got, err := svc.GetAny(ctx, userID, disabled.ID, 0)
@@ -140,7 +139,7 @@ func TestUpdateWithNoStateKeepsState(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, svc.Update(ctx, device.ID, devices.DeviceUpdate{
-		State: lo.ToPtr(devices.DeviceStateDisabled),
+		State: new(devices.DeviceStateDisabled),
 	}))
 	require.NoError(t, svc.Update(ctx, device.ID, devices.DeviceUpdate{}))
 
@@ -176,7 +175,7 @@ func TestUpdateTokenWithoutTypeResetsToLegacy(t *testing.T) {
 	device, err := svc.Insert(ctx, userID, devices.DeviceInfo{
 		DeviceUpdate: devices.DeviceUpdate{
 			PushToken:     new("fid-token"),
-			PushTokenType: lo.ToPtr(string(smsgateway.PushTokenTypeFID)),
+			PushTokenType: new(string(smsgateway.PushTokenTypeFID)),
 		},
 	})
 	require.NoError(t, err)
@@ -202,13 +201,13 @@ func TestUpdateWithoutTokenOrTypeKeepsStoredType(t *testing.T) {
 	device, err := svc.Insert(ctx, userID, devices.DeviceInfo{
 		DeviceUpdate: devices.DeviceUpdate{
 			PushToken:     new("fid-token"),
-			PushTokenType: lo.ToPtr(string(smsgateway.PushTokenTypeFID)),
+			PushTokenType: new(string(smsgateway.PushTokenTypeFID)),
 		},
 	})
 	require.NoError(t, err)
 
 	require.NoError(t, svc.Update(ctx, device.ID, devices.DeviceUpdate{
-		State: lo.ToPtr(devices.DeviceStateDisabled),
+		State: new(devices.DeviceStateDisabled),
 	}))
 
 	got, err := svc.Get(ctx, userID, devices.WithID(device.ID))
