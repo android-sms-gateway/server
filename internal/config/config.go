@@ -1,6 +1,8 @@
 package config
 
-import "time"
+import (
+	"time"
+)
 
 type GatewayMode string
 
@@ -12,16 +14,18 @@ const (
 )
 
 type Config struct {
-	Gateway  Gateway   `yaml:"gateway"`  // gateway config
-	HTTP     HTTP      `yaml:"http"`     // http server config
-	Database Database  `yaml:"database"` // database config
-	FCM      FCMConfig `yaml:"fcm"`      // firebase cloud messaging config
-	SSE      SSE       `yaml:"sse"`      // server-sent events config
-	Messages Messages  `yaml:"messages"` // messages config
-	Cache    Cache     `yaml:"cache"`    // cache (memory or redis) config
-	PubSub   PubSub    `yaml:"pubsub"`   // pubsub (memory or redis) config
-	JWT      JWT       `yaml:"jwt"`      // jwt config
-	OTP      OTP       `yaml:"otp"`      // one-time password config
+	Gateway     Gateway     `yaml:"gateway"`     // gateway config
+	HTTP        HTTP        `yaml:"http"`        // http server config
+	Database    Database    `yaml:"database"`    // database config
+	FCM         FCMConfig   `yaml:"fcm"`         // firebase cloud messaging config
+	SSE         SSE         `yaml:"sse"`         // server-sent events config
+	Messages    Messages    `yaml:"messages"`    // messages config
+	Cache       Cache       `yaml:"cache"`       // cache (memory or redis) config
+	PubSub      PubSub      `yaml:"pubsub"`      // pubsub (memory or redis) config
+	JWT         JWT         `yaml:"jwt"`         // jwt config
+	OTP         OTP         `yaml:"otp"`         // one-time password config
+	Attachments Attachments `yaml:"attachments"` // attachment inline/external split config
+	Storage     Storage     `yaml:"storage"`     // attachment blob storage backend config
 }
 
 type Gateway struct {
@@ -114,7 +118,20 @@ type OTP struct {
 	Enabled bool   `yaml:"enabled" envconfig:"OTP__ENABLED"` // enable one-time code authentication for device registration
 	Length  uint8  `yaml:"length"  envconfig:"OTP__LENGTH"`  // OTP code length (min 6)
 	TTL     uint16 `yaml:"ttl"     envconfig:"OTP__TTL"`     // otp ttl in seconds
-	Retries uint8  `yaml:"retries" envconfig:"OTP__RETRIES"` // otp generation retries (collision handling)
+	Retries uint8  `yaml:"retries" envconfig:"OTP__RETRIES"` // number of retries (collision handling)
+}
+
+// Attachments controls the inline-vs-external split for attachment payloads.
+type Attachments struct {
+	// InlineMaxBytes is the largest stored value kept inline in the database;
+	// values strictly above it are written to the blob store.
+	InlineMaxBytes int64 `yaml:"inline_max_bytes" envconfig:"ATTACHMENTS__INLINE_MAX_BYTES"`
+}
+
+// Storage locates the attachment blob store as a single URL: file://<dir>
+// for a directory, or s3://<bucket>?<query> for an S3-compatible bucket.
+type Storage struct {
+	URL string `yaml:"url" envconfig:"STORAGE__URL"` // blob store location: file:// directory or s3:// bucket URL
 }
 
 func Default() Config {
@@ -173,6 +190,12 @@ func Default() Config {
 			Length:  6,
 			TTL:     60,
 			Retries: 3,
+		},
+		Attachments: Attachments{
+			InlineMaxBytes: 1048576, // 1 MiB
+		},
+		Storage: Storage{
+			URL: "file://./data/attachments",
 		},
 	}
 }

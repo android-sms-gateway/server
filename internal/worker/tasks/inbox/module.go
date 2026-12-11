@@ -15,6 +15,7 @@ func Module() fx.Option {
 			return c.Cleanup
 		}, fx.Private),
 		fx.Provide(inbox.NewRepository, fx.Private),
+		fx.Provide(inbox.NewCleanupService, fx.Private),
 		fx.Provide(
 			executor.AsWorkerTask(NewCleanupTask),
 		),
