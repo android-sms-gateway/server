@@ -215,7 +215,7 @@ func (h *ThirdPartyController) list(userID string, c *fiber.Ctx) error {
 	}
 
 	if params.Sort == nil {
-		params.Sort = lo.ToPtr(smsgateway.CreatedAtDescending)
+		params.Sort = new(smsgateway.CreatedAtDescending)
 	}
 
 	messages, total, err := h.messagesSvc.SelectStates(userID, params.ToFilter(), params.ToOptions())
