@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/android-sms-gateway/server/internal/storage"
@@ -163,6 +166,40 @@ func TestNewFSRequiresRoot(t *testing.T) {
 
 	if _, err := storage.NewFS(""); err == nil {
 		t.Fatal("NewFS(\"\"): want error, got nil")
+	}
+}
+
+// TestFSCreatesRootOnFirstPut pins that construction never touches the disk:
+// a nonexistent root must not fail NewFS, and the directory tree appears only
+// on the first Put. Containers run the app as a non-root user that cannot
+// create directories under the root-owned app directory, so an eager MkdirAll
+// at startup crashes the whole process.
+func TestFSCreatesRootOnFirstPut(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "nested", "attachments")
+
+	store, newErr := storage.NewFS(root)
+	if newErr != nil {
+		t.Fatalf("NewFS on nonexistent root: %v", newErr)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("root after NewFS: stat err = %v, want ErrNotExist (root must not be created eagerly)", err)
+	}
+
+	key := storage.Key(5, 2)
+	want := []byte("lazy-blob")
+	if putErr := store.Put(ctx, key, want); putErr != nil {
+		t.Fatalf("Put: %v", putErr)
+	}
+
+	got, openErr := readAll(t, store, key)
+	if openErr != nil {
+		t.Fatalf("Open: %v", openErr)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("round-trip mismatch: got %q, want %q", got, want)
 	}
 }
 

@@ -17,14 +17,12 @@ type FS struct {
 	root string
 }
 
-// NewFS creates an fs-backed Store rooted at root, creating the directory
-// if needed. The root path is resolved to an absolute path.
+// NewFS creates an fs-backed Store rooted at root. The root is resolved to
+// an absolute path but not created: the directory tree appears lazily on the
+// first Put, so construction never fails on a read-only or unwritable root.
 func NewFS(root string) (*FS, error) {
 	if root == "" {
 		return nil, fmt.Errorf("%w: storage root is required", ErrInvalidKey)
-	}
-	if err := os.MkdirAll(root, 0o750); err != nil {
-		return nil, fmt.Errorf("failed to create storage root: %w", err)
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
