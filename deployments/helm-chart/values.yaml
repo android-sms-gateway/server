@@ -115,3 +115,9 @@ gateway:
 env: {}
   # DEBUG: ""
   # HTTP__LISTEN: "0.0.0.0:3000"
+  # Attachment blob store location (default: file://./data/attachments inside
+  # the container). Point it at a writable, persistent path for external
+  # attachments, e.g. STORAGE__URL: "file:///app/data/attachments" with a
+  # matching volume mounted at /app/data; the container runs as a non-root
+  # user, so the mounted path must be writable by it. S3 example:
+  # STORAGE__URL: "s3://bucket?region=eu-central-1&access_key_id=...&secret_access_key=..."

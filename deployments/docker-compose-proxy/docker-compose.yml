@@ -47,9 +47,12 @@ services:
       - CONFIG_PATH=config.yml
       - DATABASE__PASSWORD=${MYSQL_PASSWORD}
       - GATEWAY__PRIVATE_TOKEN=${GATEWAY_PRIVATE_TOKEN}
+      - STORAGE__URL=file:///app/data/attachments
     configs:
       - source: config-yml
         target: /app/config.yml
+    volumes:
+      - attachments-data:/app/data
     restart: unless-stopped
     depends_on:
       db:
@@ -61,9 +64,12 @@ services:
     environment:
       - CONFIG_PATH=config.yml
       - DATABASE__PASSWORD=${MYSQL_PASSWORD}
+      - STORAGE__URL=file:///app/data/attachments
     configs:
       - source: config-yml
         target: /app/config.yml
+    volumes:
+      - attachments-data:/app/data
     restart: unless-stopped
     depends_on:
       db:
@@ -108,3 +114,8 @@ configs:
 volumes:
   mariadb-data:
   reproxy-ssl:
+  # Attachment blob store root. The container runs as a non-root user, so the
+  # volume must be writable by that user; a freshly created named volume is
+  # root-owned. For a bind mount, chown the host directory to the container
+  # user before starting.
+  attachments-data:
