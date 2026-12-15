@@ -169,6 +169,50 @@ func TestNewFSRequiresRoot(t *testing.T) {
 	}
 }
 
+// TestNewFSFileURL pins the file URL grammar: the path after file:// is
+// taken verbatim, whether relative or absolute, and resolves to the same
+// directory as a bare path.
+func TestNewFSFileURL(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "relative", raw: "file://./data/attachments", want: "./data/attachments"},
+		{name: "absolute", raw: "file:///var/lib/attachments", want: "/var/lib/attachments"},
+		{name: "no leading dot", raw: "file://data/attachments", want: "data/attachments"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store, err := storage.NewFS(tc.raw)
+			if err != nil {
+				t.Fatalf("NewFS(%q): %v", tc.raw, err)
+			}
+			want, absErr := filepath.Abs(tc.want)
+			if absErr != nil {
+				t.Fatalf("Abs(%q): %v", tc.want, absErr)
+			}
+			if got := store.Root(); got != want {
+				t.Fatalf("NewFS(%q) root = %q, want %q", tc.raw, got, want)
+			}
+		})
+	}
+}
+
+// TestNewFSFileRequiresRoot pins that a file URL without a directory after
+// the prefix is rejected as a configuration error.
+func TestNewFSFileRequiresRoot(t *testing.T) {
+	t.Parallel()
+
+	if _, err := storage.NewFS("file://"); !errors.Is(err, storage.ErrInvalidConfig) {
+		t.Fatalf("NewFS(\"file://\"): err = %v, want ErrInvalidConfig", err)
+	}
+}
+
 // TestFSCreatesRootOnFirstPut pins that construction never touches the disk:
 // a nonexistent root must not fail NewFS, and the directory tree appears only
 // on the first Put. Containers run the app as a non-root user that cannot

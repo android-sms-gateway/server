@@ -299,13 +299,13 @@ func TestInsertBatchExternalStoresBlobAndLinksRow(t *testing.T) {
 	require.Equal(t, storage.Key(msgID, 1), *row.StorageKey)
 	require.FileExists(t, filepath.Join(env.root, filepath.FromSlash(*row.StorageKey)))
 
-	att, stream, err := env.svc.GetAttachment(ctx, testUserID, "msg-ext", 1)
+	att, err := env.svc.GetAttachment(ctx, testUserID, "msg-ext", 1)
 	require.NoError(t, err)
-	require.Nil(t, att.Data)
-	require.NotNil(t, stream)
-	t.Cleanup(func() { _ = stream.Close() })
+	require.NotNil(t, att.Reader, "external attachment always carries a reader")
+	require.Equal(t, int64(-1), att.StreamSize, "external stream size hint is untrusted")
+	t.Cleanup(func() { _ = att.Reader.Close() })
 
-	got, err := io.ReadAll(stream)
+	got, err := io.ReadAll(att.Reader)
 	require.NoError(t, err)
 	require.Equal(t, payload, got)
 	require.InDelta(t, 1.0, counterValue(t, env.reg, metricPuts), 0)
@@ -340,10 +340,26 @@ func TestInsertBatchInlineStaysInline(t *testing.T) {
 	require.Nil(t, row.StorageKey)
 	require.Zero(t, countBlobs(t, env.root))
 
-	att, stream, err := env.svc.GetAttachment(ctx, testUserID, "msg-inl", 1)
+	att, err := env.svc.GetAttachment(ctx, testUserID, "msg-inl", 1)
 	require.NoError(t, err)
-	require.Nil(t, stream, "inline attachment must not open the blob store")
-	require.Equal(t, payload, att.Data)
+	require.NotNil(t, att.Reader, "inline attachment always carries a reader")
+	require.Equal(
+		t,
+		int64(len(payload)),
+		att.StreamSize,
+		"inline stream size is the exact payload length",
+	)
+	require.InDelta(
+		t,
+		0.0,
+		counterValue(t, env.reg, metricGets),
+		0,
+		"inline attachment must not open the blob store",
+	)
+
+	got, err := io.ReadAll(att.Reader)
+	require.NoError(t, err)
+	require.Equal(t, payload, got)
 	require.InDelta(t, 0.0, counterValue(t, env.reg, metricPuts), 0)
 }
 
@@ -366,7 +382,7 @@ func TestGetAttachmentBlobMissingReturnsIntegrityError(t *testing.T) {
 	require.FileExists(t, blobPath)
 	require.NoError(t, os.Remove(blobPath))
 
-	_, _, err := env.svc.GetAttachment(ctx, testUserID, "msg-gone", 1)
+	_, err := env.svc.GetAttachment(ctx, testUserID, "msg-gone", 1)
 	require.ErrorIs(t, err, inbox.ErrBlobMissing)
 	require.Equal(t, 1, env.logs.FilterMessage("attachment blob missing").Len())
 }
@@ -391,7 +407,7 @@ func TestGetAttachmentUnlinkedRowReturnsIntegrityError(t *testing.T) {
 	require.Len(t, ids, 1)
 	require.NotZero(t, ids[0])
 
-	_, _, err = env.svc.GetAttachment(ctx, testUserID, "msg-half", 1)
+	_, err = env.svc.GetAttachment(ctx, testUserID, "msg-half", 1)
 	require.ErrorIs(t, err, inbox.ErrBlobMissing)
 	require.Equal(t, 1, env.logs.FilterMessage("attachment row has no payload").Len())
 }
@@ -476,7 +492,7 @@ func TestRePostHealsRowLeftUnlinkedByFailedPut(t *testing.T) {
 	require.Nil(t, broken.Data, "broken row keeps data NULL")
 	require.Nil(t, broken.StorageKey, "broken row keeps storage_key NULL")
 
-	_, _, err := svc.GetAttachment(ctx, testUserID, "msg-heal", 1)
+	_, err := svc.GetAttachment(ctx, testUserID, "msg-heal", 1)
 	require.ErrorIs(
 		t,
 		err,
@@ -505,12 +521,12 @@ func TestRePostHealsRowLeftUnlinkedByFailedPut(t *testing.T) {
 	require.FileExists(t, filepath.Join(env.root, filepath.FromSlash(*healed.StorageKey)))
 	require.Equal(t, 1, countBlobs(t, env.root))
 
-	att, stream, err := svc.GetAttachment(ctx, testUserID, "msg-heal", 1)
+	att, err := svc.GetAttachment(ctx, testUserID, "msg-heal", 1)
 	require.NoError(t, err)
-	require.NotNil(t, stream)
-	require.Nil(t, att.Data, "healed attachment is served from the blob store")
-	t.Cleanup(func() { _ = stream.Close() })
-	got, err := io.ReadAll(stream)
+	require.NotNil(t, att.Reader, "healed attachment is served from the blob store")
+	require.Equal(t, int64(-1), att.StreamSize, "healed row is external, size hint untrusted")
+	t.Cleanup(func() { _ = att.Reader.Close() })
+	got, err := io.ReadAll(att.Reader)
 	require.NoError(t, err)
 	require.Equal(t, payload, got)
 }

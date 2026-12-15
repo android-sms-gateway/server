@@ -147,12 +147,15 @@ func (r *Repository) findMessageIDByExtID(
 	return id, nil
 }
 
-// findAttachment returns a single attachment by message ID and part ID.
+// findAttachment returns the attachment row for a message part. The row is
+// the source of truth the read path is built from: inline bytes, storage
+// key and metadata, from which the service constructs the domain
+// attachment.
 func (r *Repository) findAttachment(
 	ctx context.Context,
 	messageID uint64,
 	partID int64,
-) (*Attachment, error) {
+) (*attachmentModel, error) {
 	var att attachmentModel
 	err := r.db.WithContext(ctx).
 		Where("message_id = ? AND part_id = ?", messageID, partID).
@@ -163,8 +166,7 @@ func (r *Repository) findAttachment(
 		}
 		return nil, fmt.Errorf("failed to find attachment: %w", err)
 	}
-	domain := att.toDomain()
-	return &domain, nil
+	return &att, nil
 }
 
 // setAttachmentStorageKey points an already-inserted attachment row at its

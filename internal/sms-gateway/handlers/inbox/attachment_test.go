@@ -245,8 +245,9 @@ func countBlobs(t *testing.T, root string) int {
 
 // TestAttachmentRoundTrip pins the full inbound slice for every boundary
 // size: the POST stores the row in the right shape, the GET returns
-// byte-identical bytes, external payloads stream (no Content-Length) while
-// inline payloads keep the buffered response, and the headers are unchanged.
+// byte-identical bytes with the wire framing intact - inline payloads keep
+// Content-Length (trusted size hint) while external payloads stream chunked
+// (untrusted size hint) - and the headers are unchanged.
 func TestAttachmentRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -313,12 +314,23 @@ func TestAttachmentRoundTrip(t *testing.T) {
 					getResp.ContentLength,
 					"external payload must stream, not fill a Content-Length buffer",
 				)
+				require.Contains(
+					t,
+					getResp.TransferEncoding,
+					"chunked",
+					"external payload is framed with chunked transfer encoding",
+				)
 			} else {
 				require.Equal(
 					t,
 					int64(tc.size),
 					getResp.ContentLength,
-					"inline payload keeps the buffered response",
+					"inline payload keeps Content-Length from the trusted size hint",
+				)
+				require.Empty(
+					t,
+					getResp.TransferEncoding,
+					"inline payload must not be chunked",
 				)
 			}
 		})

@@ -72,8 +72,9 @@ func TestNewStoreFailsFastOnUnsupportedDriver(t *testing.T) {
 }
 
 // TestNewStoreRejectsInvalidURL pins that an unusable blob-store URL -
-// empty, unknown scheme, s3 without a bucket - fails at construction
-// with the consumer error instead of guessing a backend.
+// empty, unknown scheme, missing scheme, malformed escape, s3 without a
+// bucket - fails at construction with the consumer error instead of
+// guessing a backend.
 func TestNewStoreRejectsInvalidURL(t *testing.T) {
 	t.Parallel()
 
@@ -83,6 +84,9 @@ func TestNewStoreRejectsInvalidURL(t *testing.T) {
 	}{
 		{name: "empty", url: ""},
 		{name: "unknown scheme", url: "gcs://blobs"},
+		{name: "minio scheme", url: "minio://blobs"},
+		{name: "no scheme", url: "./data/attachments"},
+		{name: "malformed", url: "s3://blobs/%zz"},
 		{name: "s3 without bucket", url: "s3://?region=eu-central-1"},
 		{name: "empty file root", url: "file://"},
 	}
@@ -119,19 +123,36 @@ func TestNewStoreFSRequiresRoot(t *testing.T) {
 
 // TestNewStoreErrorOmitsSecret pins the redaction rule on the consumer
 // path: a rejected s3 URL carrying a known secret never leaks it through
-// the construction error.
+// the construction error, whether the dispatch peek fails to parse the URL
+// or the s3 grammar rejects it afterwards.
 func TestNewStoreErrorOmitsSecret(t *testing.T) {
 	t.Parallel()
 
 	const secret = "SUPERSECRETVALUE"
-	_, err := storage.NewStore(
-		storage.Config{URL: "s3://?access_key_id=AK&secret_access_key=" + secret},
-		storage.NewMetrics(prometheus.NewRegistry()),
-	)
-	if !errors.Is(err, storage.ErrInvalidConfig) {
-		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+
+	cases := []struct {
+		name string
+		url  string
+	}{
+		// The dispatch peek parses the URL first; url.Error echoes input.
+		{name: "malformed", url: "s3://blobs/%zz?secret_access_key=" + secret},
+		// The s3 grammar rejects the shape, never the query values.
+		{name: "no bucket", url: "s3://?access_key_id=AK&secret_access_key=" + secret},
 	}
-	if err != nil && strings.Contains(err.Error(), secret) {
-		t.Fatalf("error text leaks the secret: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := storage.NewStore(
+				storage.Config{URL: tc.url},
+				storage.NewMetrics(prometheus.NewRegistry()),
+			)
+			if !errors.Is(err, storage.ErrInvalidConfig) {
+				t.Fatalf("err = %v, want ErrInvalidConfig", err)
+			}
+			if err != nil && strings.Contains(err.Error(), secret) {
+				t.Fatalf("error text leaks the secret: %v", err)
+			}
+		})
 	}
 }
