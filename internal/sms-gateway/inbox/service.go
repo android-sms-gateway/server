@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -121,54 +122,59 @@ func (s *Service) List(userID string, filter ListFilter, opts ListOptions) ([]Me
 }
 
 // GetAttachment returns a single attachment, verifying user ownership of the
-// parent message. For an external payload the second result is an open
-// reader over the blob; it is nil for inline payloads. When the reader is
-// non-nil the caller must either hand it to a response body writer that
-// closes it after the write, or close it itself.
+// parent message. The Reader is always non-nil on success: inline payloads
+// are served from the row bytes, external payloads from the blob store.
+// StreamSize frames the reader - the exact payload length for an inline
+// row, -1 for an external row whose device-declared size is untrusted. The
+// caller must not close the reader itself when it hands it to a response
+// body writer that closes it after the write.
 func (s *Service) GetAttachment(
 	ctx context.Context,
 	userID string,
 	messageExtID string,
 	partID int64,
-) (*Attachment, io.ReadCloser, error) {
+) (*Attachment, error) {
 	msg, err := s.inbox.findMessageByExtID(ctx, messageExtID, userID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	att, err := s.inbox.findAttachment(ctx, msg.ID, partID)
+	row, err := s.inbox.findAttachment(ctx, msg.ID, partID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	if att.StorageKey != nil {
-		reader, openErr := s.store.Open(ctx, *att.StorageKey)
+	att := row.toDomain()
+	switch {
+	case row.StorageKey != nil:
+		reader, openErr := s.store.Open(ctx, *row.StorageKey)
 		if openErr != nil {
 			if errors.Is(openErr, storage.ErrNotFound) {
 				s.logger.Error(
 					"attachment blob missing",
 					zap.Uint64("message_id", msg.ID),
 					zap.Int64("part_id", partID),
-					zap.String("storage_key", *att.StorageKey),
+					zap.String("storage_key", *row.StorageKey),
 					zap.Error(openErr),
 				)
-				return nil, nil, fmt.Errorf("%w: %s", ErrBlobMissing, *att.StorageKey)
+				return nil, fmt.Errorf("%w: %s", ErrBlobMissing, *row.StorageKey)
 			}
-			return nil, nil, fmt.Errorf("failed to open attachment blob: %w", openErr)
+			return nil, fmt.Errorf("failed to open attachment blob: %w", openErr)
 		}
-		return att, reader, nil
-	}
-
-	if att.Data == nil {
+		att.Reader = reader
+		att.StreamSize = -1 // device-declared size untrusted
+	case row.Data == nil:
 		s.logger.Error(
 			"attachment row has no payload",
 			zap.Uint64("message_id", msg.ID),
 			zap.Int64("part_id", partID),
 		)
-		return nil, nil, fmt.Errorf("%w: row has no inline data and no storage key", ErrBlobMissing)
+		return nil, fmt.Errorf("%w: row has no inline data and no storage key", ErrBlobMissing)
+	default:
+		att.Reader = io.NopCloser(bytes.NewReader(row.Data))
+		att.StreamSize = int64(len(row.Data))
 	}
-
-	return att, nil, nil
+	return &att, nil
 }
 
 // splitExternal copies the batch for the repository: every attachment payload

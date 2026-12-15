@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"io"
 	"time"
 
 	"gorm.io/gorm"
@@ -63,11 +64,21 @@ type Message struct {
 	Attachments []Attachment
 }
 
-// Attachment represents a stored inbox attachment.
+// Attachment represents a stored inbox attachment on the read path. The
+// payload never rides the struct: Service.GetAttachment always fills Reader
+// (inline row bytes or the blob store) and frames it with StreamSize - the
+// exact payload length for an inline row, -1 for an external row whose
+// device-declared size cannot be trusted. List responses carry metadata
+// only, so Reader and StreamSize stay zero there.
 type Attachment struct {
-	AttachmentInput
-
-	ID uint64
+	PartID      int64
+	ContentType string
+	Name        string
+	Size        *int64
+	StorageKey  *string
+	Reader      io.ReadCloser
+	StreamSize  int64
+	ID          uint64
 }
 
 // ListFilter defines filters for listing inbox messages.

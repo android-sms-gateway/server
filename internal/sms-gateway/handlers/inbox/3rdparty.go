@@ -168,7 +168,7 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 		return fiber.NewError(fiber.StatusBadRequest, "invalid partId")
 	}
 
-	att, stream, err := h.inboxSvc.GetAttachment(c.Context(), userID, id, partID)
+	att, err := h.inboxSvc.GetAttachment(c.Context(), userID, id, partID)
 	if err != nil {
 		if errors.Is(err, inbox.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "attachment not found")
@@ -180,12 +180,21 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, att.Name))
 	c.Set("Content-Type", att.ContentType)
 
-	if stream != nil {
-		// The response writer streams the blob and closes it after the write.
-		if sendErr := c.SendStream(stream); sendErr != nil {
-			return fmt.Errorf("failed to stream attachment: %w", sendErr)
-		}
-		return nil
+	// fasthttp closes the stream reader after writing the response - do NOT
+	// defer Close on att.Reader here (wave-1 gotcha).
+	//
+	// StreamSize is the only branch: >= 0 is the trusted inline length, so
+	// the explicit size keeps Content-Length on the wire; < 0 is the
+	// untrusted external size, streamed chunked (SendStream without a size
+	// sets -1, which fasthttp frames as Transfer-Encoding: chunked).
+	var sendErr error
+	if att.StreamSize >= 0 {
+		sendErr = c.SendStream(att.Reader, int(att.StreamSize))
+	} else {
+		sendErr = c.SendStream(att.Reader)
 	}
-	return c.Send(att.Data)
+	if sendErr != nil {
+		return fmt.Errorf("failed to stream attachment: %w", sendErr)
+	}
+	return nil
 }

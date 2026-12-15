@@ -17,10 +17,25 @@ type FS struct {
 	root string
 }
 
-// NewFS creates an fs-backed Store rooted at root. The root is resolved to
-// an absolute path but not created: the directory tree appears lazily on the
-// first Put, so construction never fails on a read-only or unwritable root.
-func NewFS(root string) (*FS, error) {
+// NewFS creates an fs-backed Store from a blob-store URL. The file grammar
+// is an optional case-insensitive file:// prefix followed by the directory
+// path, taken verbatim whether relative or absolute; a bare path is
+// accepted for direct construction. The root is resolved to an absolute
+// path but not created: the directory tree appears lazily on the first
+// Put, so construction never fails on a read-only or unwritable root.
+func NewFS(rawURL string) (*FS, error) {
+	const filePrefix = "file://"
+	root := rawURL
+	if len(rawURL) >= len(filePrefix) && strings.EqualFold(rawURL[:len(filePrefix)], filePrefix) {
+		root = rawURL[len(filePrefix):]
+		if root == "" {
+			return nil, fmt.Errorf(
+				"%w: file url requires a directory after %q",
+				ErrInvalidConfig,
+				filePrefix,
+			)
+		}
+	}
 	if root == "" {
 		return nil, fmt.Errorf("%w: storage root is required", ErrInvalidKey)
 	}
