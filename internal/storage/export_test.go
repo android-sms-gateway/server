@@ -34,3 +34,11 @@ func ParseS3URL(raw string) (S3Settings, error) {
 func (s *FS) Root() string {
 	return s.root
 }
+
+// NewS3 exposes the s3 backend constructor so external tests can pin the
+// grammar-first not-implemented contract: a valid s3 URL yields
+// ErrUnsupportedDriver with a nil store, a malformed one yields
+// ErrInvalidConfig.
+func NewS3(raw string) (Store, error) {
+	return newS3(raw)
+}

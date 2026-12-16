@@ -43,16 +43,23 @@ type MessageInput struct {
 	Attachments []AttachmentInput
 }
 
-// AttachmentInput holds the data needed to create an inbox attachment.
-// Data holds the inline payload when StorageKey is nil; when StorageKey is set,
-// Data is nil and the payload lives in the blob store under that key.
-type AttachmentInput struct {
+// AttachmentBase holds the fields shared by the attachment input and the
+// stored attachment read-path type.
+type AttachmentBase struct {
 	PartID      int64
 	ContentType string
 	Name        string
 	Size        *int64
-	Data        []byte
 	StorageKey  *string
+}
+
+// AttachmentInput holds the data needed to create an inbox attachment.
+// Data holds the inline payload when StorageKey is nil; when StorageKey is set,
+// Data is nil and the payload lives in the blob store under that key.
+type AttachmentInput struct {
+	AttachmentBase
+
+	Data []byte
 }
 
 // Message represents a stored inbox message.
@@ -71,14 +78,11 @@ type Message struct {
 // device-declared size cannot be trusted. List responses carry metadata
 // only, so Reader and StreamSize stay zero there.
 type Attachment struct {
-	PartID      int64
-	ContentType string
-	Name        string
-	Size        *int64
-	StorageKey  *string
-	Reader      io.ReadCloser
-	StreamSize  int64
-	ID          uint64
+	AttachmentBase
+
+	Reader     io.ReadCloser
+	StreamSize int64
+	ID         uint64
 }
 
 // ListFilter defines filters for listing inbox messages.

@@ -206,10 +206,12 @@ func testMessage(extID string, createdAt time.Time, atts ...inbox.AttachmentInpu
 func part(size int) inbox.AttachmentInput {
 	payload := makePayload(size)
 	return inbox.AttachmentInput{
-		PartID:      1,
-		ContentType: "image/jpeg",
-		Name:        "part001",
-		Data:        payload,
+		AttachmentBase: inbox.AttachmentBase{
+			PartID:      1,
+			ContentType: "image/jpeg",
+			Name:        "part001",
+		},
+		Data: payload,
 	}
 }
 
@@ -398,9 +400,11 @@ func TestGetAttachmentUnlinkedRowReturnsIntegrityError(t *testing.T) {
 
 	ids, err := env.repo.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
 		testMessage("msg-half", time.Now().UTC(), inbox.AttachmentInput{
-			PartID:      1,
-			ContentType: "image/jpeg",
-			Name:        "part001",
+			AttachmentBase: inbox.AttachmentBase{
+				PartID:      1,
+				ContentType: "image/jpeg",
+				Name:        "part001",
+			},
 		}),
 	})
 	require.NoError(t, err)

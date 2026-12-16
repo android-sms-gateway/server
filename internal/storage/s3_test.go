@@ -138,3 +138,26 @@ func TestParseS3ErrorOmitsSecret(t *testing.T) {
 		})
 	}
 }
+
+// TestNewS3NotImplemented pins the constructor contract behind NewStore's
+// s3 dispatch: grammar is validated first, then the stub reports the
+// missing driver with a nil store until T3 lands the minio client.
+func TestNewS3NotImplemented(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid url", func(t *testing.T) {
+		t.Parallel()
+
+		store, err := storage.NewS3("s3://blobs?region=eu-central-1")
+		require.ErrorIs(t, err, storage.ErrUnsupportedDriver)
+		require.Nil(t, store)
+	})
+
+	t.Run("grammar rejected", func(t *testing.T) {
+		t.Parallel()
+
+		store, err := storage.NewS3("s3://?region=eu-central-1")
+		require.ErrorIs(t, err, storage.ErrInvalidConfig)
+		require.Nil(t, store)
+	})
+}
