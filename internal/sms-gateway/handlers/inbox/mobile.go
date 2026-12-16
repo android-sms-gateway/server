@@ -96,12 +96,14 @@ func toAttachmentInputs(atts []smsgateway.MobilePostInboxRequestItemAttachment) 
 	inputs := make([]inbox.AttachmentInput, 0, len(atts))
 	for _, a := range atts {
 		inputs = append(inputs, inbox.AttachmentInput{
-			PartID:      a.PartID,
-			ContentType: a.ContentType,
-			Name:        a.Name,
-			Size:        a.Size,
-			Data:        []byte(a.Data),
-			StorageKey:  nil,
+			AttachmentBase: inbox.AttachmentBase{
+				PartID:      a.PartID,
+				ContentType: a.ContentType,
+				Name:        a.Name,
+				Size:        a.Size,
+				StorageKey:  nil,
+			},
+			Data: []byte(a.Data),
 		})
 	}
 

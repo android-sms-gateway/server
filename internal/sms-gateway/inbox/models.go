@@ -101,14 +101,16 @@ func (*attachmentModel) TableName() string {
 
 func (m *attachmentModel) toDomain() Attachment {
 	return Attachment{
-		PartID:      m.PartID,
-		ContentType: m.ContentType,
-		Name:        m.Name,
-		Size:        m.Size,
-		StorageKey:  m.StorageKey,
-		Reader:      nil,
-		StreamSize:  0,
-		ID:          m.ID,
+		AttachmentBase: AttachmentBase{
+			PartID:      m.PartID,
+			ContentType: m.ContentType,
+			Name:        m.Name,
+			Size:        m.Size,
+			StorageKey:  m.StorageKey,
+		},
+		Reader:     nil,
+		StreamSize: 0,
+		ID:         m.ID,
 	}
 }
 

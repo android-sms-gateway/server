@@ -23,11 +23,11 @@ type parsedS3 struct {
 // newS3 validates the s3 URL grammar, then reports that the backend is not
 // implemented yet: the driver body lands in T3, which replaces the stub
 // below with the minio-backed constructor.
-func newS3(raw string) error {
+func newS3(raw string) (Store, error) {
 	if _, err := parseS3(raw); err != nil {
-		return err
+		return nil, err
 	}
-	return fmt.Errorf(
+	return nil, fmt.Errorf(
 		"%w: %q (only %q is implemented)",
 		ErrUnsupportedDriver,
 		DriverS3,
