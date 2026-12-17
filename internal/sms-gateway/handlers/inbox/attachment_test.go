@@ -177,10 +177,17 @@ func uploadBody(extID, payload string) string {
 func postUpload(t *testing.T, env *attachmentEnv, extID, payload string) (int, []byte) {
 	t.Helper()
 
+	return postUploadBody(t, env, uploadBody(extID, payload))
+}
+
+// postUploadBody posts a raw upload body to the mobile inbox endpoint.
+func postUploadBody(t *testing.T, env *attachmentEnv, body string) (int, []byte) {
+	t.Helper()
+
 	req := httptest.NewRequest(
 		http.MethodPost,
 		"/mobile/v1/inbox",
-		strings.NewReader(uploadBody(extID, payload)),
+		strings.NewReader(body),
 	)
 	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 
@@ -280,10 +287,11 @@ func TestAttachmentRoundTrip(t *testing.T) {
 			var row struct {
 				Data       []byte
 				StorageKey *string
+				Size       *int64
 			}
 			require.NoError(t, env.db.Table("inbox_attachments").
 				Where("message_id = ?", msgID).
-				Select("data", "storage_key").
+				Select("data", "storage_key", "size").
 				Scan(&row).Error)
 
 			if tc.external {
@@ -291,10 +299,14 @@ func TestAttachmentRoundTrip(t *testing.T) {
 				require.NotNil(t, row.StorageKey, "external row must carry the storage key")
 				require.Equal(t, storage.Key(msgID, 1), *row.StorageKey)
 				require.FileExists(t, blobPath)
+				require.NotNil(t, row.Size, "link UPDATE records the payload length")
+				require.Equal(t, int64(tc.size), *row.Size, "external size == len(payload)")
 			} else {
 				require.Equal(t, []byte(payload), row.Data, "inline row keeps the payload")
 				require.Nil(t, row.StorageKey, "inline row must not carry a storage key")
 				require.NoFileExists(t, blobPath)
+				require.NotNil(t, row.Size, "inline row derives its size from the payload")
+				require.Equal(t, int64(tc.size), *row.Size, "inline size == len(payload)")
 			}
 
 			getStatus, getRaw, getResp := getAttachment(t, env, extID, 1)
@@ -415,4 +427,56 @@ func TestUploadTwiceIsIdempotent(t *testing.T) {
 	getStatus, getRaw, _ := getAttachment(t, env, "msg-idem", 1)
 	require.Equal(t, fiber.StatusOK, getStatus)
 	require.Equal(t, []byte(payload), getRaw)
+}
+
+// TestUploadLyingDeclaredSizeStoresActualByteLength pins the lying-device
+// wire contract end to end: a body carrying a bogus legacy "size" is
+// accepted (the field is unknown to the request DTO and ignored by the
+// decoder) and the row stores the byte length of the actual payload -
+// inline rows through the model derive, external rows through the link
+// UPDATE. The declared number never lands in any column.
+func TestUploadLyingDeclaredSizeStoresActualByteLength(t *testing.T) {
+	t.Parallel()
+
+	const declaredLie = int64(999999999)
+
+	cases := []struct {
+		name     string
+		size     int
+		external bool
+	}{
+		{name: "inline", size: 64, external: false},
+		{name: "external", size: int(inlineMax) + 1, external: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newAttachmentEnv(t)
+			extID := "msg-lie-" + tc.name
+			payload := string(makePayload(tc.size))
+
+			body := strings.Replace(
+				uploadBody(extID, payload),
+				`"partId":1,`,
+				`"partId":1,"size":999999999,`,
+				1,
+			)
+			status, raw := postUploadBody(t, env, body)
+			require.Equal(t, fiber.StatusCreated, status, "body: %s", raw)
+
+			msgID := messageIDByExtID(t, env.db, extID)
+			var row struct {
+				Size *int64
+			}
+			require.NoError(t, env.db.Table("inbox_attachments").
+				Where("message_id = ?", msgID).
+				Select("size").
+				Scan(&row).Error)
+			require.NotNil(t, row.Size, "row size is always server-measured")
+			require.Equal(t, int64(tc.size), *row.Size, "row size == len(actual payload)")
+			require.NotEqual(t, declaredLie, *row.Size, "declared wire size must never land")
+		})
+	}
 }

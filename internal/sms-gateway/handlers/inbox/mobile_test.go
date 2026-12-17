@@ -78,9 +78,10 @@ func parseUpload(t *testing.T, body string) (int, string, []inboxsvc.MessageInpu
 // attachment is accepted and that the encrypted payload is stored verbatim.
 //
 // The body still carries the legacy device-declared "size" field: it is an
-// unknown field for the request DTO, must be ignored by decoding, and the
-// stored Size must be the server-computed byte length of the payload, never
-// the declared number.
+// unknown field for the request DTO, must be ignored by decoding, and
+// AttachmentInput carries no Size field at all, so the declared number has
+// no carrier on the write path. The server-measured byte length lands on
+// the stored row instead (pinned in attachment_test).
 func TestMobileUpload_AttachmentEnvelopeIsAccepted(t *testing.T) {
 	t.Parallel()
 
@@ -118,24 +119,23 @@ func TestMobileUpload_AttachmentEnvelopeIsAccepted(t *testing.T) {
 	require.Equal(t, "$aes-256-cbc/pbkdf2-sha1$i=75000$c2FsdA==$Y2lwaGVy", att.Name)
 	require.Equal(t, []byte(attachmentEnvelope), att.Data)
 
-	// Server-owned size: the byte length of the payload, not the declared 102400.
-	require.NotNil(t, att.Size)
-	require.Equal(t, int64(len(attachmentEnvelope)), *att.Size)
-	require.NotEqual(t, int64(102400), *att.Size, "declared wire size must never land")
+	// The declared 102400 never lands: AttachmentInput has no Size field
+	// (compiler-enforced), and the payload arrives byte-exact for the model
+	// mapping to measure.
+	require.Len(t, att.Data, len(attachmentEnvelope))
 }
 
-// TestMobileUpload_AttachmentSizeIsServerComputed pins the boundary fill for
-// every attachment: no size on the wire -> computed, lying declared size ->
-// computed, distinct payloads -> distinct byte lengths. The split into
-// inline/external happens later in the service; here bytes are in hand for
-// both kinds, so the rule is kind-agnostic.
-func TestMobileUpload_AttachmentSizeIsServerComputed(t *testing.T) {
+// TestMobileUpload_DeclaredSizeHasNoCarrier pins that the legacy wire
+// "size" field never reaches the domain inputs: AttachmentInput carries no
+// Size field at all, so a missing declared size and a lying declared size
+// both map to identical payload-only inputs. The server-measured byte
+// length is asserted on the stored row in attachment_test.
+func TestMobileUpload_DeclaredSizeHasNoCarrier(t *testing.T) {
 	t.Parallel()
 
 	const (
-		declaredLie = int64(999999999)
-		payloadA    = "AAAA"
-		payloadB    = "BBBBBBBBBB" // 10 bytes
+		payloadA = "AAAA"
+		payloadB = "BBBBBBBBBB" // 10 bytes
 	)
 
 	body := `[
@@ -160,13 +160,10 @@ func TestMobileUpload_AttachmentSizeIsServerComputed(t *testing.T) {
 	require.Len(t, msgs[0].Attachments, 2)
 
 	attA := msgs[0].Attachments[0]
-	require.NotNil(t, attA.Size, "missing wire size must still produce a computed size")
-	require.Equal(t, int64(len(payloadA)), *attA.Size)
+	require.Equal(t, []byte(payloadA), attA.Data, "payload arrives byte-exact")
 
 	attB := msgs[0].Attachments[1]
-	require.NotNil(t, attB.Size)
-	require.Equal(t, int64(len(payloadB)), *attB.Size)
-	require.NotEqual(t, declaredLie, *attB.Size, "declared wire size must never land")
+	require.Equal(t, []byte(payloadB), attB.Data, "lying wire size must not alter the payload")
 }
 
 // TestMobileUpload_AttachmentPayloadIsNotDecoded pins that the attachment

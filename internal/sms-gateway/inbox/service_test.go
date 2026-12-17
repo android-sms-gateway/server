@@ -291,15 +291,18 @@ func TestInsertBatchExternalStoresBlobAndLinksRow(t *testing.T) {
 	var row struct {
 		Data       []byte
 		StorageKey *string
+		Size       *int64
 	}
 	require.NoError(t, env.db.Table("inbox_attachments").
 		Where("message_id = ?", msgID).
-		Select("data", "storage_key").
+		Select("data", "storage_key", "size").
 		Scan(&row).Error)
 	require.Nil(t, row.Data, "external row must keep data NULL")
 	require.NotNil(t, row.StorageKey)
 	require.Equal(t, storage.Key(msgID, 1), *row.StorageKey)
 	require.FileExists(t, filepath.Join(env.root, filepath.FromSlash(*row.StorageKey)))
+	require.NotNil(t, row.Size, "link UPDATE records the payload length")
+	require.Equal(t, int64(len(payload)), *row.Size, "external size == len of stored payload")
 
 	att, err := env.svc.GetAttachment(ctx, testUserID, "msg-ext", 1)
 	require.NoError(t, err)
@@ -333,13 +336,16 @@ func TestInsertBatchInlineStaysInline(t *testing.T) {
 	var row struct {
 		Data       []byte
 		StorageKey *string
+		Size       *int64
 	}
 	require.NoError(t, env.db.Table("inbox_attachments").
 		Where("message_id = ?", msgID).
-		Select("data", "storage_key").
+		Select("data", "storage_key", "size").
 		Scan(&row).Error)
 	require.Equal(t, payload, row.Data)
 	require.Nil(t, row.StorageKey)
+	require.NotNil(t, row.Size, "inline row derives its size from the payload")
+	require.Equal(t, int64(len(payload)), *row.Size, "inline size == len(Data)")
 	require.Zero(t, countBlobs(t, env.root))
 
 	att, err := env.svc.GetAttachment(ctx, testUserID, "msg-inl", 1)
@@ -488,13 +494,15 @@ func TestRePostHealsRowLeftUnlinkedByFailedPut(t *testing.T) {
 	broken := struct {
 		Data       []byte
 		StorageKey *string
+		Size       *int64
 	}{}
 	require.NoError(t, env.db.Table("inbox_attachments").
 		Where("message_id = ?", msgID).
-		Select("data", "storage_key").
+		Select("data", "storage_key", "size").
 		Scan(&broken).Error)
 	require.Nil(t, broken.Data, "broken row keeps data NULL")
 	require.Nil(t, broken.StorageKey, "broken row keeps storage_key NULL")
+	require.Nil(t, broken.Size, "external insert carries NULL size (no payload in hand yet)")
 
 	_, err := svc.GetAttachment(ctx, testUserID, "msg-heal", 1)
 	require.ErrorIs(
@@ -514,14 +522,17 @@ func TestRePostHealsRowLeftUnlinkedByFailedPut(t *testing.T) {
 	healed := struct {
 		Data       []byte
 		StorageKey *string
+		Size       *int64
 	}{}
 	require.NoError(t, env.db.Table("inbox_attachments").
 		Where("message_id = ?", msgID).
-		Select("data", "storage_key").
+		Select("data", "storage_key", "size").
 		Scan(&healed).Error)
 	require.Nil(t, healed.Data, "healed row stays external")
 	require.NotNil(t, healed.StorageKey, "healed row gains its storage key")
 	require.Equal(t, storage.Key(msgID, 1), *healed.StorageKey)
+	require.NotNil(t, healed.Size, "heal re-sets size from the payload")
+	require.Equal(t, int64(len(payload)), *healed.Size, "healed size == len(payload)")
 	require.FileExists(t, filepath.Join(env.root, filepath.FromSlash(*healed.StorageKey)))
 	require.Equal(t, 1, countBlobs(t, env.root))
 

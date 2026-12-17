@@ -91,20 +91,19 @@ func toMessageInputs(req smsgateway.MobilePostInboxRequest) []inbox.MessageInput
 // toAttachmentInputs maps the upload attachments to the domain inputs.
 //
 // The attachment payload is the opaque encryption envelope of the device, it is
-// stored and served verbatim. Size is server-owned: it is the byte length of
-// the payload computed here, before the inline/external split, so both kinds
-// carry the same truth; no size declared on the wire is read.
+// stored and served verbatim. Size is not carried on the input: no type on the
+// write path has a size field, so a size declared on the wire has nowhere to
+// land. The byte length is derived server-side where the bytes are - the model
+// mapping derives it for inline rows, the blob link records it for external
+// rows.
 func toAttachmentInputs(atts []smsgateway.MobilePostInboxRequestItemAttachment) []inbox.AttachmentInput {
 	inputs := make([]inbox.AttachmentInput, 0, len(atts))
 	for _, a := range atts {
-		size := int64(len(a.Data))
 		inputs = append(inputs, inbox.AttachmentInput{
 			AttachmentBase: inbox.AttachmentBase{
 				PartID:      a.PartID,
 				ContentType: a.ContentType,
 				Name:        a.Name,
-				Size:        &size,
-				StorageKey:  nil,
 			},
 			Data: []byte(a.Data),
 		})

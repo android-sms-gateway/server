@@ -170,18 +170,20 @@ func (r *Repository) findAttachment(
 }
 
 // setAttachmentStorageKey points an already-inserted attachment row at its
-// blob. It runs after the blob was written so a row never references a blob
-// that is not stored.
+// blob and records the payload length the blob holds. It runs after the
+// blob was written so a row never references a blob that is not stored,
+// and so the size it writes is the length of bytes that actually exist.
 func (r *Repository) setAttachmentStorageKey(
 	ctx context.Context,
 	messageID uint64,
 	partID int64,
 	key string,
+	size int64,
 ) error {
 	result := r.db.WithContext(ctx).
 		Model((*attachmentModel)(nil)).
 		Where("message_id = ? AND part_id = ?", messageID, partID).
-		Update("storage_key", key)
+		Updates(map[string]any{"storage_key": key, "size": size})
 	if result.Error != nil {
 		return fmt.Errorf("failed to set attachment storage key: %w", result.Error)
 	}
