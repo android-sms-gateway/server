@@ -125,9 +125,10 @@ func (s *Service) List(userID string, filter ListFilter, opts ListOptions) ([]Me
 // parent message. The Reader is always non-nil on success: inline payloads
 // are served from the row bytes, external payloads from the blob store.
 // StreamSize frames the reader - the exact payload length for an inline
-// row, -1 for an external row whose device-declared size is untrusted. The
-// caller must not close the reader itself when it hands it to a response
-// body writer that closes it after the write.
+// row, -1 for an external row (the blob store is not Stat'ed, so the
+// length is left unknown rather than framed). The caller must not close the
+// reader itself when it hands it to a response body writer that closes it
+// after the write.
 func (s *Service) GetAttachment(
 	ctx context.Context,
 	userID string,
@@ -162,7 +163,7 @@ func (s *Service) GetAttachment(
 			return nil, fmt.Errorf("failed to open attachment blob: %w", openErr)
 		}
 		att.Reader = reader
-		att.StreamSize = -1 // device-declared size untrusted
+		att.StreamSize = -1 // external: blob not Stat'ed, length unknown
 	case row.Data == nil:
 		s.logger.Error(
 			"attachment row has no payload",
@@ -227,14 +228,16 @@ func (s *Service) attachmentNeedsLink(
 }
 
 // linkBlob writes the payload to the blob store and only then points the row
-// at it, so a row never references a blob whose write failed.
+// at it with its storage key and byte length, so a row never references a
+// blob whose write failed. The heal/re-POST path re-enters here, so a row
+// interrupted between insert and link gains both values on the retry.
 func (s *Service) linkBlob(ctx context.Context, msgID uint64, p pendingPut) error {
 	key := storage.Key(msgID, p.partID)
 	if err := s.store.Put(ctx, key, p.data); err != nil {
 		return fmt.Errorf("failed to store attachment blob: %w", err)
 	}
 
-	if err := s.inbox.setAttachmentStorageKey(ctx, msgID, p.partID, key); err != nil {
+	if err := s.inbox.setAttachmentStorageKey(ctx, msgID, p.partID, key, int64(len(p.data))); err != nil {
 		return fmt.Errorf("failed to reference attachment blob: %w", err)
 	}
 	return nil
