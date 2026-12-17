@@ -1,12 +1,23 @@
 package storage
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
+	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
+
+// defaultS3Endpoint is the AWS S3 API endpoint used when the URL carries
+// no endpoint parameter; BucketLookupAuto then resolves virtual-host
+// style addressing for it.
+const defaultS3Endpoint = "s3.amazonaws.com"
 
 // parsedS3 holds the s3 backend settings the URL encodes. Creds is always
 // non-nil for a parsed s3 URL: static from the URL when the credential
@@ -20,19 +31,116 @@ type parsedS3 struct {
 	creds          *credentials.Credentials
 }
 
-// newS3 validates the s3 URL grammar, then reports that the backend is not
-// implemented yet: the driver body lands in T3, which replaces the stub
-// below with the minio-backed constructor.
+// s3ClientOptions is the pure result of buildS3Options: everything the
+// minio client constructor needs, derived only from the parsed URL and
+// never from the network.
+type s3ClientOptions struct {
+	endpoint string
+	secure   bool
+	region   string
+	lookup   minio.BucketLookupType
+	creds    *credentials.Credentials
+}
+
+// s3Store is a Store backed by one S3-compatible bucket.
+type s3Store struct {
+	client *minio.Client
+	bucket string
+}
+
+// newS3 builds the s3-backed Store from a blob-store URL. Construction
+// performs no network I/O: the URL grammar is validated, the client
+// options are derived by buildS3Options, and minio.New only assembles
+// the client. Errors from client assembly are wrapped and never embed
+// the raw URL, so credentials in the query stay out of logs.
 func newS3(raw string) (Store, error) {
-	if _, err := parseS3(raw); err != nil {
+	parsed, err := parseS3(raw)
+	if err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf(
-		"%w: %q (only %q is implemented)",
-		ErrUnsupportedDriver,
-		DriverS3,
-		DriverFS,
+	opts := buildS3Options(parsed)
+	client, err := minio.New(opts.endpoint, &minio.Options{
+		Creds:        opts.creds,
+		Secure:       opts.secure,
+		Region:       opts.region,
+		BucketLookup: opts.lookup,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create s3 store: %w", err)
+	}
+	return &s3Store{client: client, bucket: parsed.bucket}, nil
+}
+
+// Put stores data under key, replacing any existing object.
+func (s *s3Store) Put(ctx context.Context, key string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("put canceled: %w", err)
+	}
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
+	_, err := s.client.PutObject(
+		ctx, s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{},
 	)
+	if err != nil {
+		return mapS3Error(err, "put", key)
+	}
+	return nil
+}
+
+// Open returns a reader over the object at key, or ErrNotFound when the
+// key is missing. minio-go's GetObject defers its HTTP round-trip to the
+// first Read, so the object is stat-ed before it is handed out: that
+// extra round-trip buys the synchronous ErrNotFound the Store contract
+// requires.
+func (s *s3Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("open canceled: %w", err)
+	}
+	if err := ValidateKey(key); err != nil {
+		return nil, err
+	}
+	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, mapS3Error(err, "open", key)
+	}
+	_, statErr := obj.Stat()
+	if statErr != nil {
+		_ = obj.Close()
+		return nil, mapS3Error(statErr, "open", key)
+	}
+	return obj, nil
+}
+
+// Delete removes the object at key. S3 delete is idempotent: removing a
+// missing key succeeds as a no-op.
+func (s *s3Store) Delete(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("delete canceled: %w", err)
+	}
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
+	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return mapS3Error(err, "delete", key)
+	}
+	return nil
+}
+
+// Stat returns the size of the object at key, or ErrNotFound when the
+// key is missing.
+func (s *s3Store) Stat(ctx context.Context, key string) (Stat, error) {
+	if err := ctx.Err(); err != nil {
+		return Stat{}, fmt.Errorf("stat canceled: %w", err)
+	}
+	if err := ValidateKey(key); err != nil {
+		return Stat{}, err
+	}
+	info, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return Stat{}, mapS3Error(err, "stat", key)
+	}
+	return Stat{Size: info.Size}, nil
 }
 
 // parseS3 validates the s3 URL grammar and returns the settings the s3
@@ -90,4 +198,47 @@ func parseS3(raw string) (*parsedS3, error) {
 		forcePathStyle: forcePathStyle,
 		creds:          creds,
 	}, nil
+}
+
+// buildS3Options derives the minio client settings from the parsed URL
+// without touching the network: an empty endpoint becomes the AWS
+// default, TLS is derived from an explicit http:// scheme (https and
+// scheme-less endpoints stay TLS-on), and force_path_style selects
+// path-style bucket addressing over the auto (virtual-host) lookup.
+func buildS3Options(parsed *parsedS3) s3ClientOptions {
+	endpoint := parsed.endpoint
+	if endpoint == "" {
+		endpoint = defaultS3Endpoint
+	}
+	lookup := minio.BucketLookupAuto
+	if parsed.forcePathStyle {
+		lookup = minio.BucketLookupPath
+	}
+	return s3ClientOptions{
+		endpoint: endpoint,
+		secure:   !strings.HasPrefix(strings.ToLower(endpoint), "http://"),
+		region:   parsed.region,
+		lookup:   lookup,
+		creds:    parsed.creds,
+	}
+}
+
+// mapS3Error translates a minio-go failure into the Store contract. A
+// missing key (HTTP 404 / NoSuchKey) becomes ErrNotFound so callers can
+// [errors.Is] it; a missing bucket stays a plain wrapped error because it
+// is a configuration fault and must surface as a 5xx, never a clean 404.
+// Caveat: minio-go classifies a body-less HEAD 404 by object name, so on
+// Stat/Open a missing bucket is only told apart when the server reports
+// it (MinIO's x-minio-error-code header, the XML body of a non-HEAD
+// request such as Put, or the bucket location probe when no region is
+// configured).
+func mapS3Error(err error, op, key string) error {
+	if err == nil {
+		return nil
+	}
+	resp := minio.ToErrorResponse(err)
+	if resp.StatusCode == http.StatusNotFound && resp.Code == minio.NoSuchKey {
+		return fmt.Errorf("%w: %s", ErrNotFound, key)
+	}
+	return fmt.Errorf("s3 %s failed: %w", op, err)
 }
