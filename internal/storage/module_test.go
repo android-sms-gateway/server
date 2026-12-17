@@ -49,25 +49,23 @@ func TestNewStoreWithFSDriver(t *testing.T) {
 	}
 }
 
-// TestNewStoreFailsFastOnUnsupportedDriver pins that a valid s3 URL is
-// parsed and validated first, then rejected at construction because the
-// driver body lands in a later task. Silently falling back to the
-// filesystem store would write production data to an unconfigured
-// directory.
-func TestNewStoreFailsFastOnUnsupportedDriver(t *testing.T) {
+// TestNewStoreS3ConstructsWithoutNetwork pins that a valid s3 URL is
+// accepted at construction with no network I/O: the configured endpoint
+// refuses connections, so a successful construction proves the minio
+// client is built lazily. Silently falling back to the filesystem store
+// would write production data to an unconfigured directory, and a
+// constructor that touched storage would break the lazy-root design.
+func TestNewStoreS3ConstructsWithoutNetwork(t *testing.T) {
 	t.Parallel()
 
 	store, err := storage.NewStore(storage.Config{
-		URL: "s3://blobs?region=eu-central-1",
+		URL: "s3://blobs?region=eu-central-1&endpoint=http%3A%2F%2F127.0.0.1%3A1&force_path_style=true",
 	}, storage.NewMetrics(prometheus.NewRegistry()))
-	if !errors.Is(err, storage.ErrUnsupportedDriver) {
-		t.Fatalf("NewStore(s3): err = %v, want ErrUnsupportedDriver", err)
+	if err != nil {
+		t.Fatalf("NewStore(s3): %v", err)
 	}
-	if store != nil {
-		t.Fatalf("NewStore(s3): store = %v, want nil", store)
-	}
-	if err.Error() == "" {
-		t.Fatal("NewStore: error message must explain the rejected driver")
+	if store == nil {
+		t.Fatal("NewStore(s3): store = nil, want non-nil")
 	}
 }
 

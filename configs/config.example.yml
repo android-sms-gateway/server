@@ -60,7 +60,8 @@ storage: # attachment blob store location as one URL
   #   file:// is used verbatim (relative like ./data/attachments or absolute).
   # s3://<bucket>?<query> - bucket is the URL host; query parts select:
   #   region           = S3 region the bucket lives in
-  #   endpoint         = S3 API endpoint URL (empty = AWS default; set for MinIO)
+  #   endpoint         = S3 API endpoint URL (empty = AWS default; an http://
+  #     prefix connects without TLS, https:// or no prefix uses TLS)
   #   force_path_style = address the bucket by path instead of subdomain (true/false)
   #   access_key_id + secret_access_key = bucket credential (both or neither;
   #     when omitted the S3 library reads its own environment credentials)
