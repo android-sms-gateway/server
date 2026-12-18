@@ -14,19 +14,19 @@ import (
 type hashingWorker struct {
 	interval time.Duration
 
-	messages *Repository
-	logger   *zap.Logger
+	retentionSvc *RetentionService
+	logger       *zap.Logger
 
 	queue map[uint64]struct{}
 	mux   sync.Mutex
 }
 
-func newHashingWorker(config Config, messages *Repository, logger *zap.Logger) *hashingWorker {
+func newHashingWorker(config Config, retentionSvc *RetentionService, logger *zap.Logger) *hashingWorker {
 	return &hashingWorker{
 		interval: config.HashingInterval,
 
-		messages: messages,
-		logger:   logger,
+		retentionSvc: retentionSvc,
+		logger:       logger,
 
 		queue: map[uint64]struct{}{},
 		mux:   sync.Mutex{},
@@ -69,7 +69,7 @@ func (t *hashingWorker) process(ctx context.Context) {
 	}
 
 	t.logger.Debug("Hashing messages...")
-	if _, err := t.messages.HashProcessed(ctx, ids); err != nil {
+	if _, err := t.retentionSvc.HashProcessed(ctx, ids); err != nil {
 		t.logger.Error("failed to hash messages", zap.Error(err))
 	}
 }

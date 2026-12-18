@@ -11,20 +11,20 @@ import (
 )
 
 type cleanupTask struct {
-	config   CleanupConfig
-	messages *messages.Repository
+	config       CleanupConfig
+	retentionSvc *messages.RetentionService
 
 	logger *zap.Logger
 }
 
 func NewCleanupTask(
 	config CleanupConfig,
-	messages *messages.Repository,
+	retentionSvc *messages.RetentionService,
 	logger *zap.Logger,
 ) executor.PeriodicTask {
 	return &cleanupTask{
-		config:   config,
-		messages: messages,
+		config:       config,
+		retentionSvc: retentionSvc,
 
 		logger: logger,
 	}
@@ -42,7 +42,7 @@ func (c *cleanupTask) Name() string {
 
 // Run implements executor.PeriodicTask.
 func (c *cleanupTask) Run(ctx context.Context) error {
-	rows, err := c.messages.Cleanup(ctx, time.Now().Add(-c.config.MaxAge))
+	rows, err := c.retentionSvc.Cleanup(ctx, time.Now().Add(-c.config.MaxAge))
 	if err != nil {
 		return fmt.Errorf("failed to cleanup messages: %w", err)
 	}

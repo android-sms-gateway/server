@@ -218,7 +218,7 @@ func (h *ThirdPartyController) list(userID string, c *fiber.Ctx) error {
 		params.Sort = new(smsgateway.CreatedAtDescending)
 	}
 
-	messages, total, err := h.messagesSvc.SelectStates(userID, params.ToFilter(), params.ToOptions())
+	messages, total, err := h.messagesSvc.SelectStates(c.Context(), userID, params.ToFilter(), params.ToOptions())
 	if err != nil {
 		h.Logger.Error("failed to get message history", zap.Error(err), zap.String("user_id", userID))
 		return fiber.NewError(fiber.StatusInternalServerError, "failed to retrieve message history")
@@ -248,7 +248,7 @@ func (h *ThirdPartyController) list(userID string, c *fiber.Ctx) error {
 func (h *ThirdPartyController) get(userID string, c *fiber.Ctx) error {
 	id := c.Params("id")
 
-	state, err := h.messagesSvc.GetState(userID, id)
+	state, err := h.messagesSvc.GetState(c.Context(), userID, id)
 	if err != nil {
 		if errors.Is(err, messages.ErrMessageNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, err.Error())
@@ -279,7 +279,7 @@ func (h *ThirdPartyController) get(userID string, c *fiber.Ctx) error {
 func (h *ThirdPartyController) delete(userID string, c *fiber.Ctx) error {
 	id := c.Params("id")
 
-	state, err := h.messagesSvc.CancelMessage(userID, id)
+	state, err := h.messagesSvc.CancelMessage(c.Context(), userID, id)
 	if err != nil {
 		return fmt.Errorf("failed to cancel message: %w", err)
 	}

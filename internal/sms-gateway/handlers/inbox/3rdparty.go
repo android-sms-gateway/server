@@ -180,5 +180,22 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, att.Name))
 	c.Set("Content-Type", att.ContentType)
 
-	return c.Send(att.Data)
+	// fasthttp closes the stream reader after writing the response - do NOT
+	// defer Close on att.Reader here (wave-1 gotcha).
+	//
+	// StreamSize is the only branch: >= 0 is the exact inline length, so
+	// the explicit size keeps Content-Length on the wire; < 0 is an
+	// external row whose length was not Stat'ed from the blob store,
+	// streamed chunked (SendStream without a size sets -1, which fasthttp
+	// frames as Transfer-Encoding: chunked).
+	var sendErr error
+	if att.StreamSize >= 0 {
+		sendErr = c.SendStream(att.Reader, int(att.StreamSize))
+	} else {
+		sendErr = c.SendStream(att.Reader)
+	}
+	if sendErr != nil {
+		return fmt.Errorf("failed to stream attachment: %w", sendErr)
+	}
+	return nil
 }

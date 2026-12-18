@@ -15,6 +15,7 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/sse"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/otp"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/pubsub"
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/capcom6/go-infra-fx/config"
 	"github.com/capcom6/go-infra-fx/db"
 	"github.com/capcom6/go-infra-fx/http"
@@ -28,14 +29,14 @@ func Module() fx.Option {
 	return fx.Module(
 		"appconfig",
 		fx.Provide(
-			func(log *zap.Logger) Config {
+			func(log *zap.Logger) (Config, error) {
 				defaultConfig := Default()
 
 				if err := config.LoadConfig(&defaultConfig); err != nil {
 					log.Error("Error loading config", zap.Error(err))
 				}
 
-				return defaultConfig
+				return defaultConfig, nil
 			},
 			fx.Private,
 		),
@@ -126,6 +127,7 @@ func Module() fx.Option {
 				CacheTTL:          time.Duration(cfg.Messages.CacheTTLSeconds) * time.Second,
 				HashingInterval:   time.Duration(cfg.Messages.HashingIntervalSeconds) * time.Second,
 				ListCountCacheTTL: time.Duration(cfg.Messages.ListCountCacheTTLSeconds) * time.Second,
+				InlineMaxBytes:    cfg.Attachments.InlineMaxBytes,
 				Queue: messages.QueueConfig{
 					MaxPending:    int64(cfg.Messages.Queue.MaxPending),
 					MaxPendingAge: cfg.Messages.Queue.MaxPendingAge.Duration(),
@@ -140,8 +142,13 @@ func Module() fx.Option {
 		fx.Provide(func(_ Config) devices.Config {
 			return devices.Config{}
 		}),
-		fx.Provide(func(_ Config) inbox.Config {
-			return inbox.Config{}
+		fx.Provide(func(cfg Config) inbox.Config {
+			return inbox.Config{
+				InlineMaxBytes: cfg.Attachments.InlineMaxBytes,
+			}
+		}),
+		fx.Provide(func(cfg Config) storage.Config {
+			return storage.Config{URL: cfg.Storage.URL}
 		}),
 		fx.Provide(func(cfg Config) sse.Config {
 			return sse.NewConfig(

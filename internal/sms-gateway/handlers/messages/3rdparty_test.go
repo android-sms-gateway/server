@@ -109,6 +109,12 @@ func TestThirdPartyControllerErrorHandler(t *testing.T) {
 			wantBody:   `{"message":"failed to handle request"}`,
 		},
 		{
+			name:       "wrapped blob missing keeps 500",
+			handlerErr: fmt.Errorf(enqueueWrap, messages.ErrBlobMissing),
+			wantStatus: fiber.StatusInternalServerError,
+			wantBody:   `{"message":"failed to handle request"}`,
+		},
+		{
 			name:       "fiber error passes through unchanged",
 			handlerErr: fmt.Errorf("wrapped: %w", fiber.NewError(fiber.StatusTeapot, "teapot")),
 			wantStatus: fiber.StatusTeapot,

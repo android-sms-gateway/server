@@ -10,6 +10,7 @@ var (
 	ErrMessageNotPending     = errors.New("message is not pending")
 	ErrStaleCacheEntry       = errors.New("stale cache entry")
 	ErrCountCacheResult      = errors.New("count cache returned an unexpected result")
+	ErrBlobMissing           = errors.New("attachment blob missing")
 
 	ErrQueueLimitExceeded = errors.New("queue limits exceeded")
 )

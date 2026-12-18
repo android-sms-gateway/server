@@ -10,6 +10,12 @@ type Config struct {
 	// A non-positive value disables storing totals.
 	ListCountCacheTTL time.Duration
 
+	// InlineMaxBytes is the largest attachment payload kept inline in the
+	// message content; a payload whose posted wire string is strictly
+	// larger is stored in the blob store and the content keeps a reference
+	// to it.
+	InlineMaxBytes int64
+
 	Queue QueueConfig
 }
 

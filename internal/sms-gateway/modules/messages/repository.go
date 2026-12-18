@@ -13,6 +13,38 @@ import (
 
 const maxPendingBatch = 100
 
+// externalKeyMarker matches content rows that still carry external blob
+// references: the JSON field name of the storage key, quoted as it appears
+// in the content column.
+const externalKeyMarker = `%"storageKey"%`
+
+// externalHashCandidate is one eligible row whose content still references
+// external blobs that must be destroyed before the row hashes.
+type externalHashCandidate struct {
+	id   uint64
+	keys []string
+}
+
+// unparsableContentRow is a marked row whose content column could not be
+// parsed: its keys are unreadable, so the caller skips it with an error log
+// naming it instead of aborting the whole cycle.
+type unparsableContentRow struct {
+	id    uint64
+	extID string
+}
+
+// rowStorageKeys is the external blob keys of one aged message row together
+// with the state the row had when the scan ran. Doomed rows (not pending)
+// are deleted by the cleanup that follows; held rows (pending or
+// cancelling) must keep their blobs unless they transition mid-run, which
+// the caller re-checks at blob-delete time.
+type rowStorageKeys struct {
+	id    uint64
+	extID string
+	state ProcessingState
+	keys  []string
+}
+
 type Repository struct {
 	db *gorm.DB
 }
@@ -191,7 +223,13 @@ func (r *Repository) UpdateState(message *messageModel) error {
 	return nil
 }
 
-func (r *Repository) HashProcessed(ctx context.Context, ids []uint64) (int64, error) {
+// HashProcessed hashes eligible rows, skipping every id in excludeIDs -
+// rows whose external blobs could not be destroyed this cycle, or whose
+// content could not be parsed. The update
+// covers both content shapes: the COALESCE reads the first present scalar
+// field and falls back to the attachments JSON, which is NULL for rows
+// without attachments.
+func (r *Repository) HashProcessed(ctx context.Context, ids, excludeIDs []uint64) (int64, error) {
 	rawSQL := "UPDATE `messages` `m`, `message_recipients` `r`\n" +
 		"SET `m`.`is_hashed` = true, `m`.`content` = SHA2(COALESCE(JSON_VALUE(`content`, '$.text'), JSON_VALUE(`content`, '$.data'), JSON_VALUE(`content`, '$.subject'), JSON_EXTRACT(`content`, '$.attachments')), 256), `r`.`phone_number` = LEFT(SHA2(phone_number, 256), 16)\n" +
 		"WHERE `m`.`id` = `r`.`message_id` AND `m`.`is_hashed` = false AND `m`.`is_encrypted` = false AND `m`.`state` NOT IN ('Pending', 'Cancelling')"
@@ -199,6 +237,10 @@ func (r *Repository) HashProcessed(ctx context.Context, ids []uint64) (int64, er
 	if len(ids) > 0 {
 		rawSQL += " AND `m`.`id` IN (?)"
 		params = append(params, ids)
+	}
+	if len(excludeIDs) > 0 {
+		rawSQL += " AND `m`.`id` NOT IN (?)"
+		params = append(params, excludeIDs)
 	}
 
 	res := r.db.WithContext(ctx).
@@ -208,6 +250,53 @@ func (r *Repository) HashProcessed(ctx context.Context, ids []uint64) (int64, er
 	}
 
 	return res.RowsAffected, nil
+}
+
+// listExternalHashCandidates returns the eligible rows whose content still
+// carries external blob references, with the keys the caller must destroy
+// before hashing each row, plus the marked rows whose content could not be
+// parsed. An unparsable row never aborts the scan: it is reported so the
+// caller can log it and exclude it from the hash, keeping its refs (and
+// therefore its blobs) recoverable.
+func (r *Repository) listExternalHashCandidates(
+	ctx context.Context,
+	ids []uint64,
+) ([]externalHashCandidate, []unparsableContentRow, error) {
+	query := r.db.WithContext(ctx).
+		Model((*messageModel)(nil)).
+		Select("id", "ext_id", "content").
+		Where("is_hashed = ?", false).
+		Where("is_encrypted = ?", false).
+		Where("state NOT IN ?", []ProcessingState{ProcessingStatePending, ProcessingStateCancelling}).
+		Where("type = ?", MessageTypeMms).
+		Where("content LIKE ?", externalKeyMarker)
+	if len(ids) > 0 {
+		query = query.Where("id IN ?", ids)
+	}
+
+	var rows []struct {
+		ID      uint64
+		ExtID   string
+		Content string
+	}
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, nil, fmt.Errorf("failed to list messages with external attachments: %w", err)
+	}
+
+	candidates := make([]externalHashCandidate, 0, len(rows))
+	unparsable := make([]unparsableContentRow, 0)
+	for _, row := range rows {
+		keys, err := externalKeys(row.Content)
+		if err != nil {
+			unparsable = append(unparsable, unparsableContentRow{id: row.ID, extID: row.ExtID})
+			continue
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		candidates = append(candidates, externalHashCandidate{id: row.ID, keys: keys})
+	}
+	return candidates, unparsable, nil
 }
 
 func (r *Repository) CancelMessage(userID string, id string) error {
@@ -223,13 +312,85 @@ func (r *Repository) CancelMessage(userID string, id string) error {
 	return nil
 }
 
-func (r *Repository) Cleanup(ctx context.Context, until time.Time) (int64, error) {
-	res := r.db.
+// Cleanup removes aged messages that are not pending or cancelling, never
+// touching the rows in excludeIDs (marked rows whose content could not be
+// parsed - their keys are unreadable, so deleting the row would orphan
+// their blobs with nothing to name).
+func (r *Repository) Cleanup(ctx context.Context, until time.Time, excludeIDs []uint64) (int64, error) {
+	query := r.db.
 		WithContext(ctx).
 		Where("state NOT IN ?", []ProcessingState{ProcessingStatePending, ProcessingStateCancelling}).
-		Where("created_at < ?", until).
-		Delete(new(messageModel))
+		Where("created_at < ?", until)
+	if len(excludeIDs) > 0 {
+		query = query.Where("id NOT IN ?", excludeIDs)
+	}
+	res := query.Delete(new(messageModel))
 	return res.RowsAffected, res.Error
+}
+
+// storageKeysBefore lists the blob keys of the external attachments that
+// belong to messages older than the given time, per row and with the state
+// each row had when the scan ran. Every aged marked row is returned
+// regardless of state: a row that is pending when the scan runs but
+// processed by the delete that follows is exactly the race that used to
+// orphan its blob silently. Marked rows whose content cannot be parsed are
+// reported separately so the caller can log and skip them.
+func (r *Repository) storageKeysBefore(
+	ctx context.Context,
+	until time.Time,
+) ([]rowStorageKeys, []unparsableContentRow, error) {
+	var rows []struct {
+		ID      uint64
+		ExtID   string
+		State   ProcessingState
+		Content string
+	}
+	err := r.db.WithContext(ctx).
+		Model((*messageModel)(nil)).
+		Select("id", "ext_id", "state", "content").
+		Where("created_at < ?", until).
+		Where("type = ?", MessageTypeMms).
+		Where("content LIKE ?", externalKeyMarker).
+		Find(&rows).Error
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list attachment storage keys: %w", err)
+	}
+
+	var (
+		byRow      []rowStorageKeys
+		unparsable []unparsableContentRow
+	)
+	for _, row := range rows {
+		rowKeys, parseErr := externalKeys(row.Content)
+		if parseErr != nil {
+			unparsable = append(unparsable, unparsableContentRow{id: row.ID, extID: row.ExtID})
+			continue
+		}
+		if len(rowKeys) == 0 {
+			continue
+		}
+		byRow = append(byRow, rowStorageKeys{
+			id:    row.ID,
+			extID: row.ExtID,
+			state: row.State,
+			keys:  rowKeys,
+		})
+	}
+	return byRow, unparsable, nil
+}
+
+// existingIDs returns the subset of the given ids that still have a message
+// row, so the caller can tell the rows it deleted from the rows a racing
+// actor removed.
+func (r *Repository) existingIDs(ctx context.Context, ids []uint64) ([]uint64, error) {
+	var found []uint64
+	if err := r.db.WithContext(ctx).
+		Model((*messageModel)(nil)).
+		Where("id IN ?", ids).
+		Pluck("id", &found).Error; err != nil {
+		return nil, fmt.Errorf("failed to check message rows: %w", err)
+	}
+	return found, nil
 }
 
 func (r *Repository) CountPending(ctx context.Context, deviceID string) (int64, error) {
@@ -283,4 +444,24 @@ func (r *Repository) GetStatesInTimeWindow(
 		return nil, fmt.Errorf("failed to get failed message states in time window: %w", err)
 	}
 	return states, nil
+}
+
+// externalKeys extracts the external blob keys from one content column
+// value. Rows without attachments yield no keys; a value that is not a
+// record (for example already-hashed content) returns an error so the
+// caller can skip and log that row instead of silently dropping keys it
+// failed to read.
+func externalKeys(content string) ([]string, error) {
+	record, err := parseMmsRecord(content)
+	if err != nil {
+		return nil, err
+	}
+
+	var keys []string
+	for _, attachment := range record.Attachments {
+		if attachment.StorageKey != "" {
+			keys = append(keys, attachment.StorageKey)
+		}
+	}
+	return keys, nil
 }

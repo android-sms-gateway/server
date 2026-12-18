@@ -1,12 +1,16 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/events"
+	"github.com/android-sms-gateway/server/internal/storage"
 	"go.uber.org/zap"
 )
 
@@ -18,6 +22,8 @@ type Service struct {
 
 	inbox *Repository
 
+	store storage.Store
+
 	logger *zap.Logger
 }
 
@@ -26,6 +32,7 @@ func NewService(
 	config Config,
 	eventsSvc *events.Service,
 	inbox *Repository,
+	store storage.Store,
 	logger *zap.Logger,
 ) *Service {
 	return &Service{
@@ -34,6 +41,8 @@ func NewService(
 		eventsSvc: eventsSvc,
 
 		inbox: inbox,
+
+		store: store,
 
 		logger: logger,
 	}
@@ -56,6 +65,9 @@ func (s *Service) Refresh(
 }
 
 // InsertBatch stores a batch of encrypted inbox messages.
+// Attachment payloads strictly above the configured inline threshold are
+// written to the blob store after the rows commit and the rows then point at
+// them; smaller payloads stay inline in the database.
 // Returns ErrNotEncrypted if any message has IsEncrypted=false.
 // Returns ErrEmptyBatch if the slice is empty.
 func (s *Service) InsertBatch(ctx context.Context, deviceID string, msgs []MessageInput) error {
@@ -69,8 +81,36 @@ func (s *Service) InsertBatch(ctx context.Context, deviceID string, msgs []Messa
 		}
 	}
 
-	if err := s.inbox.InsertBatch(ctx, deviceID, msgs); err != nil {
+	repoMsgs, pending := s.splitExternal(msgs)
+
+	ids, err := s.inbox.InsertBatch(ctx, deviceID, repoMsgs)
+	if err != nil {
 		return fmt.Errorf("failed to insert inbox messages: %w", err)
+	}
+
+	for _, p := range pending {
+		msgID := ids[p.msgIndex]
+		if msgID == 0 {
+			// The message already existed, so this batch did not touch its
+			// rows. A row left with neither inline data nor a storage key (a
+			// blob write that failed after the insert) would otherwise stay
+			// broken forever: the duplicate-key guard skips the message on
+			// every re-POST. Re-attempt the link for exactly those rows.
+			msgID, err = s.inbox.findMessageIDByExtID(ctx, deviceID, msgs[p.msgIndex].ExtID)
+			if err != nil {
+				return err
+			}
+			needsLink, linkCheckErr := s.attachmentNeedsLink(ctx, msgID, p)
+			if linkCheckErr != nil {
+				return linkCheckErr
+			}
+			if !needsLink {
+				continue
+			}
+		}
+		if linkErr := s.linkBlob(ctx, msgID, p); linkErr != nil {
+			return linkErr
+		}
 	}
 
 	return nil
@@ -81,7 +121,14 @@ func (s *Service) List(userID string, filter ListFilter, opts ListOptions) ([]Me
 	return s.inbox.list(userID, filter, opts)
 }
 
-// GetAttachment returns a single attachment, verifying user ownership of the parent message.
+// GetAttachment returns a single attachment, verifying user ownership of the
+// parent message. The Reader is always non-nil on success: inline payloads
+// are served from the row bytes, external payloads from the blob store.
+// StreamSize frames the reader - the exact payload length for an inline
+// row, -1 for an external row (the blob store is not Stat'ed, so the
+// length is left unknown rather than framed). The caller must not close the
+// reader itself when it hands it to a response body writer that closes it
+// after the write.
 func (s *Service) GetAttachment(
 	ctx context.Context,
 	userID string,
@@ -93,5 +140,105 @@ func (s *Service) GetAttachment(
 		return nil, err
 	}
 
-	return s.inbox.findAttachment(ctx, msg.ID, partID)
+	row, err := s.inbox.findAttachment(ctx, msg.ID, partID)
+	if err != nil {
+		return nil, err
+	}
+
+	att := row.toDomain()
+	switch {
+	case row.StorageKey != nil:
+		reader, openErr := s.store.Open(ctx, *row.StorageKey)
+		if openErr != nil {
+			if errors.Is(openErr, storage.ErrNotFound) {
+				s.logger.Error(
+					"attachment blob missing",
+					zap.Uint64("message_id", msg.ID),
+					zap.Int64("part_id", partID),
+					zap.String("storage_key", *row.StorageKey),
+					zap.Error(openErr),
+				)
+				return nil, fmt.Errorf("%w: %s", ErrBlobMissing, *row.StorageKey)
+			}
+			return nil, fmt.Errorf("failed to open attachment blob: %w", openErr)
+		}
+		att.Reader = reader
+		att.StreamSize = -1 // external: blob not Stat'ed, length unknown
+	case row.Data == nil:
+		s.logger.Error(
+			"attachment row has no payload",
+			zap.Uint64("message_id", msg.ID),
+			zap.Int64("part_id", partID),
+		)
+		return nil, fmt.Errorf("%w: row has no inline data and no storage key", ErrBlobMissing)
+	default:
+		att.Reader = io.NopCloser(bytes.NewReader(row.Data))
+		att.StreamSize = int64(len(row.Data))
+	}
+	return &att, nil
+}
+
+// splitExternal copies the batch for the repository: every attachment payload
+// strictly above the inline threshold is moved aside for the blob store so
+// the row is inserted with a NULL data column. The payloads come back with
+// the index of their message, ready to be written after the transaction.
+func (s *Service) splitExternal(msgs []MessageInput) ([]MessageInput, []pendingPut) {
+	repoMsgs := make([]MessageInput, len(msgs))
+	pending := make([]pendingPut, 0)
+
+	for i, m := range msgs {
+		repoMsgs[i] = m
+		if len(m.Attachments) == 0 {
+			continue
+		}
+
+		atts := make([]AttachmentInput, len(m.Attachments))
+		for j, a := range m.Attachments {
+			atts[j] = a
+			if int64(len(a.Data)) <= s.config.InlineMaxBytes {
+				continue
+			}
+			pending = append(pending, pendingPut{
+				msgIndex: i,
+				partID:   a.PartID,
+				data:     a.Data,
+			})
+			atts[j].Data = nil
+		}
+		repoMsgs[i].Attachments = atts
+	}
+
+	return repoMsgs, pending
+}
+
+// attachmentNeedsLink reports whether the attachment row still carries neither
+// inline data nor a storage key, i.e. its blob write was interrupted between
+// the row insert and the link. Rows already linked (or still inline) are left
+// alone so a re-POST never rewrites a healthy payload.
+func (s *Service) attachmentNeedsLink(
+	ctx context.Context,
+	msgID uint64,
+	p pendingPut,
+) (bool, error) {
+	att, err := s.inbox.findAttachment(ctx, msgID, p.partID)
+	if err != nil {
+		return false, fmt.Errorf("failed to load existing attachment: %w", err)
+	}
+	return att.StorageKey == nil && att.Data == nil, nil
+}
+
+// linkBlob writes the payload to the blob store and only then points the row
+// at it with its storage key and byte length, so a row never references a
+// blob whose write failed. The heal/re-POST path re-enters here, so a row
+// interrupted between insert and link gains both values on the retry.
+func (s *Service) linkBlob(ctx context.Context, msgID uint64, p pendingPut) error {
+	key := storage.Key(msgID, p.partID)
+	if err := s.store.Put(ctx, key, p.data); err != nil {
+		return fmt.Errorf("failed to store attachment blob: %w", err)
+	}
+
+	if err := s.inbox.setAttachmentStorageKey(ctx, msgID, p.partID, key, int64(len(p.data))); err != nil {
+		return fmt.Errorf("failed to reference attachment blob: %w", err)
+	}
+	return nil
 }
