@@ -29,6 +29,28 @@ const (
 	MessageTypeMms  MessageType = "Mms"
 )
 
+// mmsContentRecord is the internal JSON shape of the content column for MMS
+// rows. Legacy rows carry the inline payload in Data; rows written above the
+// inline threshold carry StorageKey instead. It exists because
+// MultimediaContent is an alias of the wire smsgateway.MmsMessage: refs must
+// never be unmarshalled through that alias (unknown fields are dropped) nor
+// marshalled through it (internal fields would leak into wire JSON).
+type mmsContentRecord struct {
+	Subject     *string               `json:"subject,omitempty"`
+	Text        *string               `json:"text,omitempty"`
+	Attachments []mmsAttachmentRecord `json:"attachments,omitempty"`
+}
+
+// mmsAttachmentRecord is one attachment of mmsContentRecord. Data holds the
+// inline payload; StorageKey holds the blob-store reference of a payload
+// moved out of the row. A ref row carries StorageKey with Data empty.
+type mmsAttachmentRecord struct {
+	ContentType string  `json:"contentType"`
+	Name        *string `json:"name,omitempty"`
+	Data        string  `json:"data,omitempty"`
+	StorageKey  string  `json:"storageKey,omitempty"`
+}
+
 type messageModel struct {
 	models.SoftDeletableModel
 
@@ -241,6 +263,20 @@ func (m *messageModel) toStateDomain() (*MessageState, error) {
 	}, nil
 }
 
+// setMultimediaRecord writes the internal content record (inline payloads
+// plus blob references) into the row instead of the wire alias.
+func (m *messageModel) setMultimediaRecord(content mmsContentRecord) error {
+	contentJSON, err := json.Marshal(content)
+	if err != nil {
+		return fmt.Errorf("failed to marshal: %w", err)
+	}
+
+	m.Type = MessageTypeMms
+	m.Content = string(contentJSON)
+
+	return nil
+}
+
 type messageRecipientModel struct {
 	ID          uint64          `gorm:"primaryKey;type:BIGINT UNSIGNED;autoIncrement"`
 	MessageID   uint64          `gorm:"uniqueIndex:unq_message_recipients_message_id_phone_number,priority:1;type:BIGINT UNSIGNED"`
@@ -287,4 +323,36 @@ func Migrate(db *gorm.DB) error {
 		return fmt.Errorf("messages migration failed: %w", err)
 	}
 	return nil
+}
+
+// parseMmsRecord decodes the content column into the internal MMS record.
+// Rows written before refs existed decode unchanged, which is the dual read
+// path the storage split relies on.
+func parseMmsRecord(content string) (mmsContentRecord, error) {
+	record := new(mmsContentRecord)
+	if err := json.Unmarshal([]byte(content), record); err != nil {
+		return mmsContentRecord{}, fmt.Errorf("failed to unmarshal mms content: %w", err)
+	}
+
+	return *record, nil
+}
+
+// mmsRecordToMultimedia projects a record onto the wire alias. StorageKey is
+// deliberately not part of the projection: refs never reach wire JSON, and
+// the caller has already rehydrated every external payload into Data.
+func mmsRecordToMultimedia(record mmsContentRecord) MultimediaContent {
+	attachments := make([]smsgateway.MmsAttachment, len(record.Attachments))
+	for i, attachment := range record.Attachments {
+		attachments[i] = smsgateway.MmsAttachment{
+			ContentType: attachment.ContentType,
+			Name:        attachment.Name,
+			Data:        attachment.Data,
+		}
+	}
+
+	return MultimediaContent{
+		Subject:     record.Subject,
+		Text:        record.Text,
+		Attachments: attachments,
+	}
 }

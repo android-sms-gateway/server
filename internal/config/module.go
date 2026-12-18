@@ -127,6 +127,7 @@ func Module() fx.Option {
 				CacheTTL:          time.Duration(cfg.Messages.CacheTTLSeconds) * time.Second,
 				HashingInterval:   time.Duration(cfg.Messages.HashingIntervalSeconds) * time.Second,
 				ListCountCacheTTL: time.Duration(cfg.Messages.ListCountCacheTTLSeconds) * time.Second,
+				InlineMaxBytes:    cfg.Attachments.InlineMaxBytes,
 				Queue: messages.QueueConfig{
 					MaxPending:    int64(cfg.Messages.Queue.MaxPending),
 					MaxPendingAge: cfg.Messages.Queue.MaxPendingAge.Duration(),

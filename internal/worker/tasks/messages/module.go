@@ -15,6 +15,7 @@ func Module() fx.Option {
 			return c.Hashing, c.Cleanup
 		}, fx.Private),
 		fx.Provide(messages.NewRepository, fx.Private),
+		fx.Provide(messages.NewRetentionService, fx.Private),
 		fx.Provide(
 			executor.AsWorkerTask(NewInitialHashingTask),
 			executor.AsWorkerTask(NewCleanupTask),

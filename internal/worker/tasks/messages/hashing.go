@@ -11,20 +11,20 @@ import (
 )
 
 type initialHashingTask struct {
-	config   HashingConfig
-	messages *messages.Repository
+	config       HashingConfig
+	retentionSvc *messages.RetentionService
 
 	logger *zap.Logger
 }
 
 func NewInitialHashingTask(
 	config HashingConfig,
-	messages *messages.Repository,
+	retentionSvc *messages.RetentionService,
 	logger *zap.Logger,
 ) executor.PeriodicTask {
 	return &initialHashingTask{
-		config:   config,
-		messages: messages,
+		config:       config,
+		retentionSvc: retentionSvc,
 
 		logger: logger,
 	}
@@ -42,7 +42,7 @@ func (i *initialHashingTask) Name() string {
 
 // Run implements tasks.PeriodicTask.
 func (i *initialHashingTask) Run(ctx context.Context) error {
-	rows, err := i.messages.HashProcessed(ctx, nil)
+	rows, err := i.retentionSvc.HashProcessed(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to hash processed messages: %w", err)
 	}

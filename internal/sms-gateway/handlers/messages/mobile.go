@@ -62,7 +62,7 @@ func (h *MobileController) list(device devices.Device, c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
-	msgs, err := h.messagesSvc.SelectPending(device.ID, params.OrderOrDefault())
+	msgs, err := h.messagesSvc.SelectPending(c.Context(), device.ID, params.OrderOrDefault())
 	if err != nil {
 		return fmt.Errorf("failed to get messages: %w", err)
 	}
@@ -104,12 +104,16 @@ func (h *MobileController) patch(device devices.Device, c *fiber.Ctx) error {
 			States:     v.States,
 		}
 
-		err := h.messagesSvc.UpdateState(&device, messageState)
+		err := h.messagesSvc.UpdateState(c.Context(), &device, messageState)
 		if err != nil && !errors.Is(err, messages.ErrMessageNotFound) {
 			h.Logger.Error("failed to update message status",
 				zap.String("message_id", v.ID),
 				zap.Error(err),
 			)
+			// The transition did not land: a 204 would report success the
+			// server cannot back, so surface the failure instead. The
+			// response carries no content and never required rehydration.
+			return fmt.Errorf("failed to update message status: %w", err)
 		}
 	}
 
