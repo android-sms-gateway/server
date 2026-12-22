@@ -127,6 +127,36 @@ func (s *s3Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// List streams every object in the bucket to fn. minio-go yields results on
+// a channel: an error entry ends the listing, and entries already streamed
+// stay processed - a partial listing is a valid outcome for callers that
+// only act on what they saw. A failing fn aborts and is returned as-is.
+// Recursive:true is required: the zero value uses delimiter '/' and only
+// yields CommonPrefix placeholders (zero ModTime/Size) instead of the
+// nested inbox/{id}/{part} objects. The derived ctx is canceled on every
+// return path so minio-go's producer goroutine never blocks on the channel
+// send after an early (fn-error) exit.
+func (s *s3Store) List(ctx context.Context, fn func(ObjectInfo) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("list canceled: %w", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Recursive: true}) {
+		if obj.Err != nil {
+			return fmt.Errorf("s3 list failed: %w", obj.Err)
+		}
+		if err := fn(ObjectInfo{
+			Key:     obj.Key,
+			ModTime: obj.LastModified,
+			Size:    obj.Size,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Stat returns the size of the object at key, or ErrNotFound when the
 // key is missing.
 func (s *s3Store) Stat(ctx context.Context, key string) (Stat, error) {

@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/android-sms-gateway/server/internal/storage"
@@ -65,6 +66,31 @@ func TestInstrumentedStoreCountsOperations(t *testing.T) {
 	_, statMissingErr := store.Stat(ctx, storage.Key(6, 1))
 	require.ErrorIs(t, statMissingErr, storage.ErrNotFound)
 	require.InDelta(t, 2.0, counterValue(t, reg, metricOpErrors), 0)
+}
+
+// TestInstrumentedStoreListReturnsFnErrorAsIs pins the Store.List contract
+// through the decorator: a failing fn error is the CALLER's error and must
+// surface unwrapped (no "failed to list blobs" prefix), so the sweep's own
+// wrap chain stays the only context on it. Infrastructure failures from the
+// driver keep the decorator wrap.
+func TestInstrumentedStoreListReturnsFnErrorAsIs(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	reg := prometheus.NewRegistry()
+	store, err := storage.NewStore(
+		storage.Config{URL: "file://" + t.TempDir()},
+		storage.NewMetrics(reg),
+	)
+	require.NoError(t, err)
+	require.NoError(t, store.Put(ctx, storage.Key(5, 1), []byte("blob")))
+
+	want := errors.New("caller abort")
+	listErr := store.List(ctx, func(storage.ObjectInfo) error {
+		return want
+	})
+	require.ErrorIs(t, listErr, want)
+	require.EqualError(t, listErr, want.Error(), "fn error must be returned as-is, not wrapped")
 }
 
 // TestStorageMetricsRegisteredWithHelpAndNoLabels pins the promlinter

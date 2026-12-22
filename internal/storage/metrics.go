@@ -140,6 +140,27 @@ func (s *instrumentedStore) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// List streams every blob to fn. It has no success counter of its own (the
+// series stay label-free and minimal until named stores exist); a failing
+// fn is the caller's error path, not a store operation failure, so the
+// decorator returns that error AS-IS (unwrapped) per the Store.List
+// contract - the caller (sweep) adds its own context. Driver/list
+// infrastructure failures keep the decorator wrap.
+func (s *instrumentedStore) List(ctx context.Context, fn func(ObjectInfo) error) error {
+	var fnErr error
+	err := s.inner.List(ctx, func(info ObjectInfo) error {
+		fnErr = fn(info)
+		return fnErr
+	})
+	if err == nil {
+		return nil
+	}
+	if fnErr != nil {
+		return fnErr
+	}
+	return fmt.Errorf("failed to list blobs: %w", err)
+}
+
 // Stat returns the size of the blob at key. Stat has no op counter of its
 // own; a failing Stat still counts as a failed operation.
 func (s *instrumentedStore) Stat(ctx context.Context, key string) (Stat, error) {

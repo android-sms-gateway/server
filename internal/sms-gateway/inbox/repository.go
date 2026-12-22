@@ -60,6 +60,21 @@ func (r *Repository) InsertBatch(
 	return ids, nil
 }
 
+// StorageKeys lists every non-null storage key in inbox_attachments. The
+// orphan sweep loads the whole referenced set in one query: storage_key has
+// no index, so per-key lookups would each be a table scan.
+func (r *Repository) StorageKeys(ctx context.Context) ([]string, error) {
+	var keys []string
+	err := r.db.WithContext(ctx).
+		Table("inbox_attachments").
+		Where("storage_key IS NOT NULL").
+		Pluck("storage_key", &keys).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to list attachment storage keys: %w", err)
+	}
+	return keys, nil
+}
+
 // deleteMessagesBefore removes the inbox messages older than the given time.
 // Their attachments go with them through the foreign-key cascade; external
 // blobs are not reachable from the database and are removed by the

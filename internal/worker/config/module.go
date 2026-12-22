@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/android-sms-gateway/server/internal/storage"
+	"github.com/android-sms-gateway/server/internal/worker/tasks/attachments"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/devices"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/inbox"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/messages"
@@ -77,6 +78,14 @@ func Module() fx.Option {
 				Cleanup: inbox.CleanupConfig{
 					Interval: time.Duration(cfg.Tasks.InboxCleanup.Interval),
 					MaxAge:   time.Duration(cfg.Tasks.InboxCleanup.MaxAge),
+				},
+			}
+		}),
+		fx.Provide(func(cfg Config) attachments.Config {
+			return attachments.Config{
+				Sweep: attachments.SweepConfig{
+					Interval: time.Duration(cfg.Tasks.AttachmentSweep.Interval),
+					Grace:    time.Duration(cfg.Tasks.AttachmentSweep.Grace),
 				},
 			}
 		}),

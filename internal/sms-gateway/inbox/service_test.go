@@ -107,6 +107,10 @@ func (f *flakyStore) Stat(ctx context.Context, key string) (storage.Stat, error)
 	return f.inner.Stat(ctx, key)
 }
 
+func (f *flakyStore) List(ctx context.Context, fn func(storage.ObjectInfo) error) error {
+	return f.inner.List(ctx, fn)
+}
+
 // failingDeleteStore fails the first failDeletes blob deletions and then
 // delegates to the wrapped store, so a test can pin both the orphan signal
 // and the immediate retry.
@@ -134,6 +138,10 @@ func (f *failingDeleteStore) Delete(ctx context.Context, key string) error {
 
 func (f *failingDeleteStore) Stat(ctx context.Context, key string) (storage.Stat, error) {
 	return f.inner.Stat(ctx, key)
+}
+
+func (f *failingDeleteStore) List(ctx context.Context, fn func(storage.ObjectInfo) error) error {
+	return f.inner.List(ctx, fn)
 }
 
 func newTestEnv(t *testing.T) *testEnv {

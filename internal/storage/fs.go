@@ -101,6 +101,57 @@ func (s *FS) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// List streams every regular file under the root to fn with its
+// slash-separated key, mod time and size. A root that was never written to
+// (the tree appears lazily on the first Put) lists as empty rather than an
+// error, so a fresh install does not fail every sweep cycle. A failing fn
+// aborts the walk and is returned as-is per the Store.List contract; only
+// driver/infrastructure failures keep the wrap.
+func (s *FS) List(ctx context.Context, fn func(ObjectInfo) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("list canceled: %w", err)
+	}
+	if _, err := os.Stat(s.root); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("failed to stat storage root: %w", err)
+	}
+	var fnErr error
+	err := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("list canceled: %w", ctxErr)
+		}
+		rel, relErr := filepath.Rel(s.root, path)
+		if relErr != nil {
+			return fmt.Errorf("failed to resolve blob path: %w", relErr)
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return fmt.Errorf("failed to stat blob: %w", infoErr)
+		}
+		fnErr = fn(ObjectInfo{
+			Key:     filepath.ToSlash(rel),
+			ModTime: info.ModTime(),
+			Size:    info.Size(),
+		})
+		return fnErr
+	})
+	if err != nil {
+		if fnErr != nil {
+			return fnErr
+		}
+		return fmt.Errorf("failed to list blobs: %w", err)
+	}
+	return nil
+}
+
 // Stat returns the size of the blob at key.
 func (s *FS) Stat(ctx context.Context, key string) (Stat, error) {
 	if err := ctx.Err(); err != nil {

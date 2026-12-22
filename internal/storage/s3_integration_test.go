@@ -123,6 +123,26 @@ func TestS3Integration(t *testing.T) {
 		require.NotErrorIs(t, err, storage.ErrNotFound)
 		t.Logf("missing-bucket Stat classified as: %v", err)
 	})
+
+	t.Run("list streams put objects", func(t *testing.T) {
+		t.Parallel()
+
+		key := "inbox/90005/1"
+		data := []byte("list-payload")
+		require.NoError(t, store.Put(ctx, key, data))
+
+		got := map[string]storage.ObjectInfo{}
+		require.NoError(t, store.List(ctx, func(info storage.ObjectInfo) error {
+			got[info.Key] = info
+			return nil
+		}))
+
+		require.Contains(t, got, key)
+		require.Equal(t, int64(len(data)), got[key].Size)
+		require.False(t, got[key].ModTime.IsZero(), "s3 LastModified must be mapped to ModTime")
+
+		require.NoError(t, store.Delete(ctx, key))
+	})
 }
 
 // newIntegrationS3 builds the store under test from the gated URL,

@@ -7,6 +7,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 )
 
 var (
@@ -16,9 +17,24 @@ var (
 	ErrInvalidKey = errors.New("invalid storage key")
 )
 
+// Prefix is the key namespace every inbox attachment blob lives under
+// (keys are inbox/{message_id}/{part_id}). The orphan sweep only considers
+// keys with this prefix; anything else in the store is foreign and is
+// never touched.
+const Prefix = "inbox/"
+
 // Stat describes a stored blob.
 type Stat struct {
 	Size int64
+}
+
+// ObjectInfo is one entry from a streaming Store.List: the slash-separated
+// key, the backend's modification time (used by the orphan sweep's grace
+// cutoff) and the blob size.
+type ObjectInfo struct {
+	Key     string
+	ModTime time.Time
+	Size    int64
 }
 
 // Store persists opaque attachment blobs under server-generated, path-safe keys.
@@ -34,6 +50,10 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 	// Stat returns the blob size; ErrNotFound if the key is missing.
 	Stat(ctx context.Context, key string) (Stat, error)
+	// List streams every blob to fn in unspecified order. A failing fn
+	// aborts the walk and is returned as-is; a partial listing is a valid
+	// outcome (callers must treat unlisted keys as untouched).
+	List(ctx context.Context, fn func(ObjectInfo) error) error
 }
 
 // ValidateKey reports whether key is non-empty and path-safe for use as a
@@ -64,5 +84,5 @@ func ValidateKey(key string) error {
 // database-generated, so callers must insert the row before Put and update
 // storage_key after (see plan contract T2). User input never enters the key.
 func Key(messageID uint64, partID int64) string {
-	return fmt.Sprintf("inbox/%d/%d", messageID, partID)
+	return fmt.Sprintf("%s%d/%d", Prefix, messageID, partID)
 }
