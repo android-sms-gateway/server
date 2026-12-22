@@ -550,6 +550,69 @@ func TestWebhooks_Post_BatchEventTypes(t *testing.T) {
 	}
 }
 
+// TestWebhooks_Post_BothEventFamilies proves dual-accept end-to-end: the legacy
+// sms:* registrations keep working and the new message:* names are accepted
+// alongside them (owner decision 2026-11-30: no data migration, both families
+// valid forever).
+func TestWebhooks_Post_BothEventFamilies(t *testing.T) {
+	credentials := mobileDeviceRegister(t, publicMobileClient)
+	authorizedClient := publicUserClient.Clone().SetBasicAuth(credentials.Login, credentials.Password)
+
+	families := []struct {
+		event       string
+		description string
+	}{
+		// legacy family (existing registrations and new ones must both work)
+		{"sms:received", "legacy sms:received"},
+		{"sms:data-received", "legacy sms:data-received"},
+		{"sms:sent", "legacy sms:sent"},
+		{"sms:delivered", "legacy sms:delivered"},
+		{"sms:failed", "legacy sms:failed"},
+		{"sms:cancelled", "legacy sms:cancelled"},
+		// new family
+		{"message:sent", "new message:sent"},
+		{"message:delivered", "new message:delivered"},
+		{"message:failed", "new message:failed"},
+		{"message:cancelled", "new message:cancelled"},
+	}
+
+	for _, fe := range families {
+		t.Run(fe.description, func(t *testing.T) {
+			resp, err := authorizedClient.R().
+				SetBody(webhook{
+					URL:   "https://example.com/family-webhook",
+					Event: fe.event,
+				}).Post("webhooks")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if resp.StatusCode() != 201 {
+				t.Fatalf("expected 201 for event %s, got %d: %s", fe.event, resp.StatusCode(), resp.String())
+			}
+
+			var result webhook
+			if err := json.Unmarshal(resp.Body(), &result); err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() {
+				_, err := authorizedClient.R().Delete("webhooks/" + result.ID)
+				if err != nil {
+					t.Error(err)
+				}
+			})
+
+			if result.ID == "" {
+				t.Error("webhook ID is empty")
+			}
+			if result.Event != fe.event {
+				t.Errorf("expected event '%s', got '%s'", fe.event, result.Event)
+			}
+		})
+	}
+}
+
 func TestWebhooks_Delete(t *testing.T) {
 	credentials := mobileDeviceRegister(t, publicMobileClient)
 	authorizedClient := publicUserClient.Clone().SetBasicAuth(credentials.Login, credentials.Password)
