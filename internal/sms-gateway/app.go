@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	appconfig "github.com/android-sms-gateway/server/internal/config"
+	"github.com/android-sms-gateway/server/internal/server"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/cache"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/inbox"
@@ -69,6 +70,7 @@ func Module() fx.Option {
 		jwt.Module(),
 		otp.Module(),
 		inbox.Module(),
+		server.Module(),
 	)
 }
 

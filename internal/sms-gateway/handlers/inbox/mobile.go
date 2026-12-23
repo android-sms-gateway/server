@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
@@ -59,7 +60,23 @@ func (h *MobileController) post(device devices.Device, c *fiber.Ctx) error {
 	msgs := toMessageInputs(req)
 
 	if err := h.inboxSvc.InsertBatch(c.Context(), device.ID, msgs); err != nil {
-		return fmt.Errorf("failed to insert inbox messages: %w", err)
+		// Client-domain errors keep their detail: the scoped error handler
+		// maps them to 4xx with the wrapped message. Everything else is an
+		// infrastructure failure (blob-store Put, database) whose detail can
+		// carry filesystem paths or storage endpoints, so the full error is
+		// logged server-side and the client gets a generic body - the same
+		// precedent as the integrity path's "failed to get attachment".
+		if errors.Is(err, inbox.ErrNotEncrypted) || errors.Is(err, inbox.ErrEmptyBatch) {
+			return fmt.Errorf("failed to insert inbox messages: %w", err)
+		}
+
+		h.Logger.Error(
+			"failed to insert inbox messages",
+			zap.Error(err),
+			zap.String("device_id", device.ID),
+		)
+
+		return fiber.NewError(fiber.StatusInternalServerError, "failed to insert inbox messages")
 	}
 
 	return c.SendStatus(fiber.StatusCreated)

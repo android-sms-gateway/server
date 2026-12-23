@@ -84,20 +84,7 @@ type attachmentEnv struct {
 func newAttachmentEnv(t *testing.T) *attachmentEnv {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.Exec("PRAGMA foreign_keys = ON").Error)
-
-	require.NoError(t, db.Exec(devicesDDL).Error)
-	require.NoError(t, db.Exec(inboxDDL).Error)
-	require.NoError(t, db.Exec(attachmentsDDL).Error)
-	require.NoError(t,
-		db.Exec(`INSERT INTO devices (id, user_id) VALUES (?, ?)`, testDeviceID, testUserID).Error,
-	)
+	db := openInboxTestDB(t)
 
 	root := t.TempDir()
 	store, err := storage.NewFS(root)
@@ -114,7 +101,7 @@ func newAttachmentEnv(t *testing.T) *attachmentEnv {
 	)
 
 	return &attachmentEnv{
-		app:  newScopedApp(t, svc, []string{permissions.ScopeAll}),
+		app:  newScopedApp(t, svc, []string{permissions.ScopeAll}, zap.NewNop()),
 		svc:  svc,
 		db:   db,
 		root: root,
@@ -122,7 +109,30 @@ func newAttachmentEnv(t *testing.T) *attachmentEnv {
 	}
 }
 
-func newScopedApp(t *testing.T, svc *inboxsvc.Service, scopes []string) *fiber.App {
+// openInboxTestDB opens the in-memory schema the upload handlers run
+// against: devices, inbox and attachments tables plus the test device row.
+func openInboxTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.Exec("PRAGMA foreign_keys = ON").Error)
+
+	require.NoError(t, db.Exec(devicesDDL).Error)
+	require.NoError(t, db.Exec(inboxDDL).Error)
+	require.NoError(t, db.Exec(attachmentsDDL).Error)
+	require.NoError(t,
+		db.Exec(`INSERT INTO devices (id, user_id) VALUES (?, ?)`, testDeviceID, testUserID).Error,
+	)
+
+	return db
+}
+
+func newScopedApp(t *testing.T, svc *inboxsvc.Service, scopes []string, logger *zap.Logger) *fiber.App {
 	t.Helper()
 
 	app := fiber.New(fiber.Config{
@@ -145,7 +155,6 @@ func newScopedApp(t *testing.T, svc *inboxsvc.Service, scopes []string) *fiber.A
 		return c.Next()
 	})
 
-	logger := zap.NewNop()
 	validate := validator.New()
 
 	mobile := inbox.NewMobileController(svc, logger, validate)
@@ -393,7 +402,7 @@ func TestAttachmentScopeRequired(t *testing.T) {
 	t.Parallel()
 
 	env := newAttachmentEnv(t)
-	app := newScopedApp(t, env.svc, nil)
+	app := newScopedApp(t, env.svc, nil, zap.NewNop())
 
 	req := httptest.NewRequest(http.MethodGet, "/3rdparty/v1/inbox/msg-x/attachments/1", nil)
 	resp, err := app.Test(req, 30000)

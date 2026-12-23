@@ -38,6 +38,11 @@ type HTTP struct {
 	Listen  string   `yaml:"listen"  envconfig:"HTTP__LISTEN"`  // listen address
 	Proxies []string `yaml:"proxies" envconfig:"HTTP__PROXIES"` // proxies
 
+	// BodyLimit is the maximum accepted request body size in bytes; requests
+	// above it are rejected with 413. The default equals fiber's own default
+	// (4194304), so an unset value changes nothing.
+	BodyLimit int64 `yaml:"body_limit" envconfig:"HTTP__BODY_LIMIT"` // maximum accepted request body size
+
 	API     API     `yaml:"api"`
 	OpenAPI OpenAPI `yaml:"openapi"`
 }
@@ -142,7 +147,8 @@ func Default() Config {
 			UpstreamURL: DefaultUpstreamURL,
 		},
 		HTTP: HTTP{
-			Listen: ":3000",
+			Listen:    ":3000",
+			BodyLimit: 4194304, // equals fiber.DefaultBodyLimit - no behavior change until configured
 		},
 		Database: Database{
 			Host:     "localhost",

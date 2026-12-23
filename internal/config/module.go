@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/android-sms-gateway/server/internal/server"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/inbox"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/jwt"
@@ -49,6 +50,9 @@ func Module() fx.Option {
 
 				WriteTimeout: writeTimeout, // SSE requires longer timeout
 			}
+		}),
+		fx.Provide(func(cfg Config) server.Config {
+			return server.Config{BodyLimit: cfg.HTTP.BodyLimit}
 		}),
 		fx.Provide(func(cfg Config) db.Config {
 			return db.Config{
