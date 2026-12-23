@@ -29,14 +29,14 @@ func Module() fx.Option {
 	return fx.Module(
 		"appconfig",
 		fx.Provide(
-			func(log *zap.Logger) (Config, error) {
+			func(log *zap.Logger) Config {
 				defaultConfig := Default()
 
 				if err := config.LoadConfig(&defaultConfig); err != nil {
 					log.Error("Error loading config", zap.Error(err))
 				}
 
-				return defaultConfig, nil
+				return defaultConfig
 			},
 			fx.Private,
 		),
