@@ -158,6 +158,7 @@ func (s *instrumentedStore) List(ctx context.Context, fn func(ObjectInfo) error)
 	if fnErr != nil {
 		return fnErr
 	}
+	s.metrics.IncOpError()
 	return fmt.Errorf("failed to list blobs: %w", err)
 }
 

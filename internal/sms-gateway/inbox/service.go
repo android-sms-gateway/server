@@ -97,31 +97,42 @@ func (s *Service) InsertBatch(ctx context.Context, deviceID string, msgs []Messa
 	}
 
 	for _, p := range pending {
-		msgID := ids[p.msgIndex]
-		if msgID == 0 {
-			// The message already existed, so this batch did not touch its
-			// rows. A row left with neither inline data nor a storage key (a
-			// blob write that failed after the insert) would otherwise stay
-			// broken forever: the duplicate-key guard skips the message on
-			// every re-POST. Re-attempt the link for exactly those rows.
-			msgID, err = s.inbox.findMessageIDByExtID(ctx, deviceID, msgs[p.msgIndex].ExtID)
-			if err != nil {
-				return err
-			}
-			needsLink, linkCheckErr := s.attachmentNeedsLink(ctx, msgID, p)
-			if linkCheckErr != nil {
-				return linkCheckErr
-			}
-			if !needsLink {
-				continue
-			}
-		}
-		if linkErr := s.linkBlob(ctx, msgID, p); linkErr != nil {
+		if linkErr := s.linkPending(ctx, deviceID, msgs, ids, p); linkErr != nil {
 			return linkErr
 		}
 	}
 
 	return nil
+}
+
+// linkPending writes one externalized payload and points its row at the blob.
+// For a message that already existed (id 0) it first checks whether the row
+// still needs the link: a row left with neither inline data nor a storage key
+// (a blob write that failed after the insert) would otherwise stay broken
+// forever because the duplicate-key guard skips the message on every re-POST.
+func (s *Service) linkPending(
+	ctx context.Context,
+	deviceID string,
+	msgs []MessageInput,
+	ids []uint64,
+	p pendingPut,
+) error {
+	msgID := ids[p.msgIndex]
+	if msgID != 0 {
+		return s.linkBlob(ctx, msgID, p)
+	}
+	existingID, err := s.inbox.findMessageIDByExtID(ctx, deviceID, msgs[p.msgIndex].ExtID)
+	if err != nil {
+		return err
+	}
+	needsLink, err := s.attachmentNeedsLink(ctx, existingID, p)
+	if err != nil {
+		return err
+	}
+	if !needsLink {
+		return nil
+	}
+	return s.linkBlob(ctx, existingID, p)
 }
 
 // List returns inbox messages for a user.

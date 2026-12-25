@@ -46,7 +46,10 @@ func NewFS(rawURL string) (*FS, error) {
 	return &FS{root: abs}, nil
 }
 
-// Put stores data under key, creating parent directories as needed.
+// Put stores data under key, creating parent directories as needed. The
+// payload is written to a temporary file in the same directory and renamed
+// into place only once complete, so a concurrent reader or a failed
+// overwrite never observes a truncated blob.
 func (s *FS) Put(ctx context.Context, key string, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("put canceled: %w", err)
@@ -55,11 +58,29 @@ func (s *FS) Put(ctx context.Context, key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(full), 0o750); mkdirErr != nil {
+	dir := filepath.Dir(full)
+	if mkdirErr := os.MkdirAll(dir, 0o750); mkdirErr != nil {
 		return fmt.Errorf("failed to create blob directory: %w", mkdirErr)
 	}
-	if writeErr := os.WriteFile(full, data, 0o600); writeErr != nil {
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return fmt.Errorf("failed to create blob temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, writeErr := tmp.Write(data); writeErr != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("failed to write blob: %w", writeErr)
+	}
+	if chmodErr := os.Chmod(tmpPath, 0o600); chmodErr != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("failed to write blob: %w", chmodErr)
+	}
+	if closeErr := tmp.Close(); closeErr != nil {
+		return fmt.Errorf("failed to write blob: %w", closeErr)
+	}
+	if renameErr := os.Rename(tmpPath, full); renameErr != nil {
+		return fmt.Errorf("failed to write blob: %w", renameErr)
 	}
 	return nil
 }

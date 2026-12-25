@@ -92,6 +92,8 @@ func TestMobileUploadPutFailureIsGeneric500(t *testing.T) {
 	entries := logs.FilterMessage("failed to handle inbox request").All()
 	require.Len(t, entries, 1, "the full error must reach the server log")
 	require.Contains(t, fmt.Sprint(entries[0].ContextMap()["error"]), forcedPutError)
+	require.Equal(t, testUserID, entries[0].ContextMap()["user_id"], "failure log must name the user")
+	require.Equal(t, testDeviceID, entries[0].ContextMap()["device_id"], "failure log must name the device")
 }
 
 // TestMobileUploadOverInlineLimit413 pins the disabled-store cap on the wire:

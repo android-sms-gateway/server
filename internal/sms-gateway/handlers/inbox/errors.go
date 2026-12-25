@@ -3,6 +3,8 @@ package inbox
 import (
 	"errors"
 
+	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers/middlewares/deviceauth"
+	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers/middlewares/userauth"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/inbox"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -39,7 +41,14 @@ func errorHandler(logger *zap.Logger) fiber.Handler {
 			return fiberError
 		}
 
-		logger.Error("failed to handle inbox request", zap.Error(err))
+		fields := []zap.Field{zap.Error(err)}
+		if userID := userauth.GetUserID(c); userID != "" {
+			fields = append(fields, zap.String("user_id", userID))
+		}
+		if device := deviceauth.GetDevice(c); device.ID != "" {
+			fields = append(fields, zap.String("device_id", device.ID))
+		}
+		logger.Error("failed to handle inbox request", fields...)
 		return fiber.NewError(fiber.StatusInternalServerError, "failed to handle inbox request")
 	}
 }

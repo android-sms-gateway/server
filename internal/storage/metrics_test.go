@@ -93,6 +93,27 @@ func TestInstrumentedStoreListReturnsFnErrorAsIs(t *testing.T) {
 	require.EqualError(t, listErr, want.Error(), "fn error must be returned as-is, not wrapped")
 }
 
+// TestInstrumentedStoreListCountsBackendError pins that a driver-side List
+// failure moves the op-error counter, while a caller callback error does not:
+// the sweep's own error path is not a storage operation failure.
+func TestInstrumentedStoreListCountsBackendError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	reg := prometheus.NewRegistry()
+	store, err := storage.NewStore(
+		storage.Config{URL: "file://" + t.TempDir()},
+		storage.NewMetrics(reg),
+	)
+	require.NoError(t, err)
+
+	listErr := store.List(ctx, func(storage.ObjectInfo) error { return nil })
+	require.Error(t, listErr)
+	require.InDelta(t, 1.0, counterValue(t, reg, metricOpErrors), 0)
+}
+
 // TestStorageMetricsRegisteredWithHelpAndNoLabels pins the promlinter
 // contract: every generic counter carries a Help string and, until named
 // stores exist, no label at all - one time series per counter.

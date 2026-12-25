@@ -45,6 +45,34 @@ func TestFSListStreamsBlobs(t *testing.T) {
 	require.False(t, got[keyA].ModTime.IsZero(), "ModTime must come from the file info")
 }
 
+// TestFSPutLeavesNoTempFiles pins that the temp+rename write completes
+// cleanly: once Put returns, the directory holds exactly the blob and no
+// leftover temp file a later sweep would mistake for a blob.
+func TestFSPutLeavesNoTempFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := storage.NewFS(root)
+	require.NoError(t, err)
+
+	key := storage.Key(7, 1)
+	require.NoError(t, store.Put(ctx, key, []byte("v1")))
+	require.NoError(t, store.Put(ctx, key, []byte("v2-longer")))
+
+	entries, err := os.ReadDir(filepath.Join(root, "inbox", "7"))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "1", entries[0].Name())
+
+	listed := 0
+	require.NoError(t, store.List(ctx, func(storage.ObjectInfo) error {
+		listed++
+		return nil
+	}))
+	require.Equal(t, 1, listed)
+}
+
 // TestFSListMissingRootIsEmpty pins that a store which never saw a Put has
 // nothing to list: the root appears lazily, so a missing root is an empty
 // listing, not an error loop every sweep interval.
