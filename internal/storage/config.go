@@ -13,6 +13,8 @@ type Config struct {
 	// after file:// is used verbatim, relative or absolute), or
 	// s3://<bucket>?<query> for an S3-compatible bucket where the host is
 	// the bucket and the query carries region, endpoint, force_path_style
-	// and the optional access_key_id/secret_access_key credential.
+	// and the optional access_key_id/secret_access_key credential. An empty
+	// URL leaves external storage unconfigured: every attachment payload
+	// stays inline in the database.
 	URL string
 }

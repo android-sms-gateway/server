@@ -96,7 +96,7 @@ func Default() Config {
 			Proxies: []string{},
 		},
 		Storage: config.Storage{
-			URL: "file://./data/attachments",
+			URL: "", // external storage opt-in: empty keeps every attachment inline in the database
 		},
 	}
 }

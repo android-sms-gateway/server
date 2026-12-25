@@ -1,7 +1,6 @@
 package inbox
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -38,7 +37,7 @@ func NewThirdPartyController(
 }
 
 func (h *ThirdPartyController) Register(router fiber.Router) {
-	router.Use(errorHandler)
+	router.Use(errorHandler(h.Logger))
 	router.Get("", permissions.RequireScope(ScopeList), userauth.WithUserID(h.list))
 	router.Get("/:id/attachments/:partId", permissions.RequireScope(ScopeRead), userauth.WithUserID(h.getAttachment))
 	router.Post("/refresh", permissions.RequireScope(ScopeRefresh), userauth.WithUserID(h.refresh))
@@ -76,8 +75,7 @@ func (h *ThirdPartyController) list(userID string, c *fiber.Ctx) error {
 
 	messages, total, err := h.inboxSvc.List(userID, params.toFilter(), params.toOptions())
 	if err != nil {
-		h.Logger.Error("failed to list inbox messages", zap.Error(err), zap.String("user_id", userID))
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to list inbox messages")
+		return fmt.Errorf("failed to list inbox messages: %w", err)
 	}
 
 	result := make([]smsgateway.IncomingMessage, len(messages))
@@ -170,11 +168,9 @@ func (h *ThirdPartyController) getAttachment(userID string, c *fiber.Ctx) error 
 
 	att, err := h.inboxSvc.GetAttachment(c.Context(), userID, id, partID)
 	if err != nil {
-		if errors.Is(err, inbox.ErrNotFound) {
-			return fiber.NewError(fiber.StatusNotFound, "attachment not found")
-		}
-		h.Logger.Error("failed to get attachment", zap.Error(err), zap.String("user_id", userID))
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to get attachment")
+		// errorHandler owns the mapping: ErrNotFound answers 404 with the
+		// wrapped detail, everything else is logged and genericized there.
+		return fmt.Errorf("failed to get attachment: %w", err)
 	}
 
 	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, att.Name))

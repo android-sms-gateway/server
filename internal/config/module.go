@@ -146,8 +146,21 @@ func Module() fx.Option {
 			return devices.Config{}
 		}),
 		fx.Provide(func(cfg Config) inbox.Config {
+			// Unset (or non-positive) inline limit follows the HTTP body
+			// limit, so raising that limit alone raises both the split
+			// point and, with no blob store, the hard cap on attachments.
+			// An explicit value always wins. The last fallback mirrors the
+			// Default() body limit for an explicit zero body limit.
+			inlineMaxBytes := cfg.Attachments.InlineMaxBytes
+			if inlineMaxBytes <= 0 {
+				inlineMaxBytes = cfg.HTTP.BodyLimit
+			}
+			if inlineMaxBytes <= 0 {
+				inlineMaxBytes = 4194304 // equals fiber.DefaultBodyLimit, as in Default()
+			}
+
 			return inbox.Config{
-				InlineMaxBytes: cfg.Attachments.InlineMaxBytes,
+				InlineMaxBytes: inlineMaxBytes,
 			}
 		}),
 		fx.Provide(func(cfg Config) storage.Config {

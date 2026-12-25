@@ -69,6 +69,12 @@ func (s *sweepTask) Run(ctx context.Context) error {
 }
 
 func (s *sweepTask) sweep(ctx context.Context) error {
+	// With no blob store configured there is nothing to scan: skip the
+	// referenced-key load entirely instead of listing an empty store.
+	if !storage.Enabled(s.store) {
+		return nil
+	}
+
 	referenced, err := s.inboxRepo.StorageKeys(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to load referenced storage keys: %w", err)

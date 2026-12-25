@@ -1,7 +1,6 @@
 package inbox
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/android-sms-gateway/client-go/smsgateway"
@@ -35,7 +34,7 @@ func NewMobileController(
 }
 
 func (h *MobileController) Register(router fiber.Router) {
-	router.Use(errorHandler)
+	router.Use(errorHandler(h.Logger))
 	router.Post("", deviceauth.WithDevice(h.post))
 }
 
@@ -47,6 +46,7 @@ func (h *MobileController) Register(router fiber.Router) {
 //	@Param			request	body	smsgateway.MobilePostInboxRequest	true	"Batch of inbox messages"
 //	@Success		201		"Created"
 //	@Failure		400		{object}	smsgateway.ErrorResponse	"Invalid request"
+//	@Failure		413		{object}	smsgateway.ErrorResponse	"Attachment too large"
 //	@Failure		500		{object}	smsgateway.ErrorResponse	"Internal server error"
 //	@Router			/mobile/v1/inbox [post]
 //
@@ -60,23 +60,9 @@ func (h *MobileController) post(device devices.Device, c *fiber.Ctx) error {
 	msgs := toMessageInputs(req)
 
 	if err := h.inboxSvc.InsertBatch(c.Context(), device.ID, msgs); err != nil {
-		// Client-domain errors keep their detail: the scoped error handler
-		// maps them to 4xx with the wrapped message. Everything else is an
-		// infrastructure failure (blob-store Put, database) whose detail can
-		// carry filesystem paths or storage endpoints, so the full error is
-		// logged server-side and the client gets a generic body - the same
-		// precedent as the integrity path's "failed to get attachment".
-		if errors.Is(err, inbox.ErrNotEncrypted) || errors.Is(err, inbox.ErrEmptyBatch) {
-			return fmt.Errorf("failed to insert inbox messages: %w", err)
-		}
-
-		h.Logger.Error(
-			"failed to insert inbox messages",
-			zap.Error(err),
-			zap.String("device_id", device.ID),
-		)
-
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to insert inbox messages")
+		// errorHandler owns the mapping: domain sentinels keep their detail
+		// as a 4xx, infrastructure failures are logged and genericized there.
+		return fmt.Errorf("failed to insert inbox messages: %w", err)
 	}
 
 	return c.SendStatus(fiber.StatusCreated)

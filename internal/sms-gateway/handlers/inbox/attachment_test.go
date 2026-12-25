@@ -377,7 +377,7 @@ func TestAttachmentBlobMissingReturns500(t *testing.T) {
 
 	getStatus, getRaw, _ := getAttachment(t, env, "msg-gone", 1)
 	require.Equal(t, fiber.StatusInternalServerError, getStatus)
-	require.JSONEq(t, `{"message":"failed to get attachment"}`, string(getRaw))
+	require.JSONEq(t, `{"message":"failed to handle inbox request"}`, string(getRaw))
 	require.Equal(t, 1, env.logs.FilterMessage("attachment blob missing").Len())
 }
 
@@ -394,7 +394,11 @@ func TestAttachmentUnknownPartIs404(t *testing.T) {
 
 	getStatus, getRaw, _ := getAttachment(t, env, "msg-404", 99)
 	require.Equal(t, fiber.StatusNotFound, getStatus)
-	require.JSONEq(t, `{"message":"attachment not found"}`, string(getRaw))
+	require.JSONEq(
+		t,
+		`{"message":"failed to get attachment: inbox message not found"}`,
+		string(getRaw),
+	)
 }
 
 // TestAttachmentScopeRequired pins that the read scope is still enforced.

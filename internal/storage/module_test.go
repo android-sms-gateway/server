@@ -67,12 +67,35 @@ func TestNewStoreS3ConstructsWithoutNetwork(t *testing.T) {
 	if store == nil {
 		t.Fatal("NewStore(s3): store = nil, want non-nil")
 	}
+	if !storage.Enabled(store) {
+		t.Fatal("NewStore(s3): store is disabled, want enabled")
+	}
+}
+
+// TestNewStoreEmptyURLDisablesStorage pins the backward-compatibility
+// contract: an instance upgraded without storage settings selects the
+// disabled store - no backend, no error - so every attachment stays inline
+// in the database exactly as before external storage existed.
+func TestNewStoreEmptyURLDisablesStorage(t *testing.T) {
+	t.Parallel()
+
+	store, err := storage.NewStore(storage.Config{URL: ""}, storage.NewMetrics(prometheus.NewRegistry()))
+	if err != nil {
+		t.Fatalf("NewStore(empty): %v", err)
+	}
+	if storage.Enabled(store) {
+		t.Fatal("NewStore(empty): store is enabled, want disabled")
+	}
+	putErr := store.Put(context.Background(), storage.Key(1, 1), []byte("x"))
+	if !errors.Is(putErr, storage.ErrDisabled) {
+		t.Fatalf("Put on disabled store: err = %v, want ErrDisabled", putErr)
+	}
 }
 
 // TestNewStoreRejectsInvalidURL pins that an unusable blob-store URL -
-// empty, unknown scheme, missing scheme, malformed escape, s3 without a
-// bucket - fails at construction with the consumer error instead of
-// guessing a backend.
+// unknown scheme, missing scheme, malformed escape, s3 without a bucket -
+// fails at construction with the consumer error instead of guessing a
+// backend. (An empty URL is not invalid: it selects the disabled store.)
 func TestNewStoreRejectsInvalidURL(t *testing.T) {
 	t.Parallel()
 
@@ -80,7 +103,6 @@ func TestNewStoreRejectsInvalidURL(t *testing.T) {
 		name string
 		url  string
 	}{
-		{name: "empty", url: ""},
 		{name: "unknown scheme", url: "gcs://blobs"},
 		{name: "minio scheme", url: "minio://blobs"},
 		{name: "no scheme", url: "./data/attachments"},

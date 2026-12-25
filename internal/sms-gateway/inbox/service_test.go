@@ -326,6 +326,125 @@ func TestInsertBatchExternalStoresBlobAndLinksRow(t *testing.T) {
 	require.InDelta(t, 1.0, counterValue(t, env.reg, metricGets), 0)
 }
 
+// TestInsertBatchNoStoreConfiguredStaysInline pins the backward-compatibility
+// contract: with no blob store configured, a payload at the inline limit
+// stays in the database row - an instance upgraded without storage settings
+// stores attachments exactly as before.
+func TestInsertBatchNoStoreConfiguredStaysInline(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	// Swap in the disabled store the no-settings graph would provide. The
+	// limit is raised above the payload so the hard cap does not fire - this
+	// test pins the at/below-cap inline path, not the rejection.
+	payload := makePayload(int(inlineMax) + 4096)
+	env.svc = inbox.NewService(
+		inbox.Config{InlineMaxBytes: int64(len(payload))},
+		nil,
+		env.repo,
+		storage.NewDisabledStore(storage.NewMetrics(prometheus.NewRegistry())),
+		env.logger,
+	)
+
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
+		testMessage("msg-off", time.Now().UTC(), part(len(payload))),
+	}))
+
+	msgID := messageIDByExtID(t, env.db, "msg-off")
+
+	var row struct {
+		Data       []byte
+		StorageKey *string
+		Size       *int64
+	}
+	require.NoError(t, env.db.Table("inbox_attachments").
+		Where("message_id = ?", msgID).
+		Select("data", "storage_key", "size").
+		Scan(&row).Error)
+	require.Equal(t, payload, row.Data, "unconfigured store: payload must stay inline")
+	require.Nil(t, row.StorageKey, "unconfigured store: no storage key may be linked")
+	require.NotNil(t, row.Size)
+	require.Equal(t, int64(len(payload)), *row.Size)
+	require.Zero(t, countBlobs(t, env.root), "unconfigured store: nothing may reach the blob backend")
+
+	att, err := env.svc.GetAttachment(ctx, testUserID, "msg-off", 1)
+	require.NoError(t, err)
+	require.NotNil(t, att.Reader)
+	require.Equal(t, int64(len(payload)), att.StreamSize, "inline stream size is the exact payload length")
+	got, readErr := io.ReadAll(att.Reader)
+	require.NoError(t, readErr)
+	require.Equal(t, payload, got)
+}
+
+// TestInsertBatchNoStoreOverLimitRejected pins the hard cap: with no blob
+// store configured, a payload strictly above the inline limit rejects the
+// batch and nothing is inserted - no rows, no blobs.
+func TestInsertBatchNoStoreOverLimitRejected(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	env.svc = inbox.NewService(
+		inbox.Config{InlineMaxBytes: inlineMax},
+		nil,
+		env.repo,
+		storage.NewDisabledStore(storage.NewMetrics(prometheus.NewRegistry())),
+		env.logger,
+	)
+
+	payload := makePayload(int(inlineMax) + 1)
+	err := env.svc.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
+		testMessage("msg-cap", time.Now().UTC(), part(len(payload))),
+	})
+	require.ErrorIs(t, err, inbox.ErrAttachmentTooLarge)
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox"), "rejected batch must insert no messages")
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox_attachments"), "rejected batch must insert no attachments")
+	require.Zero(t, countBlobs(t, env.root))
+}
+
+// TestInsertBatchNoStoreOverLimitRejectsWholeBatch pins batch atomicity of
+// the cap: one over-limit attachment - in a later message or a later part -
+// rejects its whole batch, including messages that would have been accepted
+// on their own.
+func TestInsertBatchNoStoreOverLimitRejectsWholeBatch(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	env.svc = inbox.NewService(
+		inbox.Config{InlineMaxBytes: inlineMax},
+		nil,
+		env.repo,
+		storage.NewDisabledStore(storage.NewMetrics(prometheus.NewRegistry())),
+		env.logger,
+	)
+
+	over := part(int(inlineMax) + 1)
+	over.PartID = 2
+	msgs := []inbox.MessageInput{
+		testMessage("msg-ok", time.Now().UTC(), part(16)),
+		testMessage("msg-over", time.Now().UTC(), over),
+	}
+	err := env.svc.InsertBatch(ctx, testDeviceID, msgs)
+	require.ErrorIs(t, err, inbox.ErrAttachmentTooLarge)
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox"), "the fitting message must not be inserted either")
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox_attachments"))
+
+	// Same rule within one message: a fitting first part does not save a
+	// batch whose second part is over the cap.
+	msgs = []inbox.MessageInput{
+		testMessage("msg-mixed", time.Now().UTC(), part(16), over),
+	}
+	err = env.svc.InsertBatch(ctx, testDeviceID, msgs)
+	require.ErrorIs(t, err, inbox.ErrAttachmentTooLarge)
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox"))
+	require.Equal(t, int64(0), countRows(t, env.db, "inbox_attachments"))
+}
+
 // TestInsertBatchInlineStaysInline pins that a payload exactly at the
 // threshold stays inline: data set, storage key NULL, no blob on disk.
 func TestInsertBatchInlineStaysInline(t *testing.T) {

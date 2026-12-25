@@ -29,7 +29,7 @@ func TestStorageConfigMapsURL(t *testing.T) {
 }
 
 // TestStorageConfigDefaultURL pins the worker's default blob-store
-// location: the same filesystem directory the gateway defaults to.
+// location: empty, the same opt-in default the gateway carries.
 func TestStorageConfigDefaultURL(t *testing.T) {
 	t.Parallel()
 
@@ -43,5 +43,5 @@ func TestStorageConfigDefaultURL(t *testing.T) {
 	)
 	require.NoError(t, app.Err())
 
-	require.Equal(t, "file://./data/attachments", got.URL)
+	require.Empty(t, got.URL)
 }

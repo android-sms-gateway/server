@@ -58,7 +58,8 @@ type AttachmentBase struct {
 
 // AttachmentInput holds the data needed to create an inbox attachment.
 // Data holds the inline payload; external rows have Data nil with the row's
-// storage key set by the post-insert UPDATE.
+// storage key set by the post-insert UPDATE. With no blob store configured,
+// the service never splits a payload out - every row carries its bytes.
 type AttachmentInput struct {
 	AttachmentBase
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/android-sms-gateway/server/internal/config"
 	"github.com/android-sms-gateway/server/internal/storage"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
@@ -41,13 +42,14 @@ func TestStorageConfigMapsURL(t *testing.T) {
 	require.Equal(t, "s3://blobs?region=eu-central-1", got.URL)
 }
 
-// TestStorageConfigDefaultURL pins the default blob-store location: a
-// filesystem directory, so a fresh install stores blobs without any
-// storage settings configured.
+// TestStorageConfigDefaultURL pins the default blob-store location: empty,
+// so an instance upgraded without storage settings keeps every attachment
+// inline in the database - external storage is opt-in.
 func TestStorageConfigDefaultURL(t *testing.T) {
 	t.Parallel()
 
 	got, err := storageConfigFromGraph(t)
 	require.NoError(t, err)
-	require.Equal(t, "file://./data/attachments", got.URL)
+	require.Empty(t, got.URL)
+	require.False(t, storage.Enabled(storage.NewDisabledStore(storage.NewMetrics(prometheus.NewRegistry()))))
 }

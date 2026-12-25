@@ -129,12 +129,17 @@ type OTP struct {
 // Attachments controls the inline-vs-external split for attachment payloads.
 type Attachments struct {
 	// InlineMaxBytes is the largest stored value kept inline in the database;
-	// values strictly above it are written to the blob store.
+	// values strictly above it are written to the blob store when one is
+	// configured, or rejected when none is. Zero (unset) resolves to the HTTP
+	// body limit at mapping time, so the threshold follows that setting
+	// unless pinned explicitly.
 	InlineMaxBytes int64 `yaml:"inline_max_bytes" envconfig:"ATTACHMENTS__INLINE_MAX_BYTES"`
 }
 
 // Storage locates the attachment blob store as a single URL: file://<dir>
-// for a directory, or s3://<bucket>?<query> for an S3-compatible bucket.
+// for a directory, or s3://<bucket>?<query> for an S3-compatible bucket. It
+// defaults to empty - external storage is opt-in, so an instance upgraded
+// without storage settings keeps every attachment inline in the database.
 type Storage struct {
 	URL string `yaml:"url" envconfig:"STORAGE__URL"` // blob store location: file:// directory or s3:// bucket URL
 }
@@ -198,10 +203,10 @@ func Default() Config {
 			Retries: 3,
 		},
 		Attachments: Attachments{
-			InlineMaxBytes: 1048576, // 1 MiB
+			InlineMaxBytes: 0, // unset: resolved to the HTTP body limit when the inbox config is mapped
 		},
 		Storage: Storage{
-			URL: "file://./data/attachments",
+			URL: "", // external storage opt-in: empty keeps every attachment inline in the database
 		},
 	}
 }

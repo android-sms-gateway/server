@@ -55,8 +55,8 @@ otp: # otp config
   ttl: 60 # otp ttl in seconds [OTP__TTL]
   retries: 3 # otp generation retries (collision handling) [OTP__RETRIES]
 attachments: # attachment inline/external split
-  inline_max_bytes: 1048576 # largest attachment payload kept inline in the database; larger values go to the blob store [ATTACHMENTS__INLINE_MAX_BYTES]
-storage: # attachment blob store location as one URL
+  inline_max_bytes: 0 # largest attachment payload kept inline in the database; 0 = follow HTTP__BODY_LIMIT; larger values go to the blob store when one is configured below, otherwise they are rejected (413) [ATTACHMENTS__INLINE_MAX_BYTES]
+storage: # attachment blob store location as one URL; empty = external storage disabled (over-limit attachments are rejected)
   # file://<path> - directory for the filesystem backend; the path after
   #   file:// is used verbatim (relative like ./data/attachments or absolute).
   # s3://<bucket>?<query> - bucket is the URL host; query parts select:
@@ -66,7 +66,7 @@ storage: # attachment blob store location as one URL
   #   force_path_style = address the bucket by path instead of subdomain (true/false)
   #   access_key_id + secret_access_key = bucket credential (both or neither;
   #     when omitted the S3 library reads its own environment credentials)
-  url: file://./data/attachments # blob store location [STORAGE__URL]
+  url: "" # blob store location [STORAGE__URL]; e.g. file://./data/attachments
 
 ## Worker Config ##
 

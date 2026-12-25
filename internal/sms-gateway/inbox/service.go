@@ -67,9 +67,13 @@ func (s *Service) Refresh(
 // InsertBatch stores a batch of encrypted inbox messages.
 // Attachment payloads strictly above the configured inline threshold are
 // written to the blob store after the rows commit and the rows then point at
-// them; smaller payloads stay inline in the database.
+// them; smaller payloads stay inline in the database. With no blob store
+// configured the threshold is a hard cap instead: any payload the split
+// would externalize rejects the whole batch before anything is inserted.
 // Returns ErrNotEncrypted if any message has IsEncrypted=false.
 // Returns ErrEmptyBatch if the slice is empty.
+// Returns ErrAttachmentTooLarge if the store is disabled and any payload
+// exceeds the inline limit.
 func (s *Service) InsertBatch(ctx context.Context, deviceID string, msgs []MessageInput) error {
 	if len(msgs) == 0 {
 		return ErrEmptyBatch
@@ -82,6 +86,10 @@ func (s *Service) InsertBatch(ctx context.Context, deviceID string, msgs []Messa
 	}
 
 	repoMsgs, pending := s.splitExternal(msgs)
+
+	if err := s.rejectOverLimitPending(pending); err != nil {
+		return err
+	}
 
 	ids, err := s.inbox.InsertBatch(ctx, deviceID, repoMsgs)
 	if err != nil {
@@ -182,6 +190,9 @@ func (s *Service) GetAttachment(
 // strictly above the inline threshold is moved aside for the blob store so
 // the row is inserted with a NULL data column. The payloads come back with
 // the index of their message, ready to be written after the transaction.
+// With no blob store configured the caller rejects a non-empty pending list
+// before inserting (the threshold is a hard cap there), so the split itself
+// stays mode-agnostic.
 func (s *Service) splitExternal(msgs []MessageInput) ([]MessageInput, []pendingPut) {
 	repoMsgs := make([]MessageInput, len(msgs))
 	pending := make([]pendingPut, 0)
@@ -225,6 +236,23 @@ func (s *Service) attachmentNeedsLink(
 		return false, fmt.Errorf("failed to load existing attachment: %w", err)
 	}
 	return att.StorageKey == nil && att.Data == nil, nil
+}
+
+// rejectOverLimitPending is the disabled-store hard cap: with no blob store
+// configured, any payload the split externalized has nowhere to go, so the
+// batch rejects before anything is inserted. A nil error means the batch
+// may proceed - either nothing was split out, or a store is configured to
+// hold what was.
+func (s *Service) rejectOverLimitPending(pending []pendingPut) error {
+	if len(pending) == 0 || storage.Enabled(s.store) {
+		return nil
+	}
+
+	p := pending[0]
+	return fmt.Errorf(
+		"%w: part %d is %d bytes, limit %d bytes",
+		ErrAttachmentTooLarge, p.partID, len(p.data), s.config.InlineMaxBytes,
+	)
 }
 
 // linkBlob writes the payload to the blob store and only then points the row

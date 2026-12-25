@@ -42,11 +42,17 @@ func NewCleanupService(
 // never leaves a row referencing a deleted blob; a blob that refuses to go is
 // retried once immediately, and a key that still fails is reported by an error
 // log naming it - the row is already gone by then, so the blob is an orphan
-// until the GC sweep removes it.
+// until the GC sweep removes it. With no blob store configured there is
+// nothing to delete - rows still go, and the keys are left untouched rather
+// than failing retention on a store that was never set up.
 func (s *CleanupService) Cleanup(ctx context.Context, until time.Time) (int64, error) {
-	keys, err := s.inbox.storageKeysBefore(ctx, until)
-	if err != nil {
-		return 0, err
+	keys := []string(nil)
+	if storage.Enabled(s.store) {
+		var err error
+		keys, err = s.inbox.storageKeysBefore(ctx, until)
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	rows, err := s.inbox.deleteMessagesBefore(ctx, until)

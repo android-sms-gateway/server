@@ -8,15 +8,18 @@ import (
 )
 
 // NewStore builds the blob store the configuration selects, wrapped in the
-// instrumented decorator every consumer is handed. It checks only that the
-// URL is present and parses its scheme once - each backend constructor
-// validates its own grammar - so an unusable backend fails fast instead of
-// being silently replaced when the store is constructed.
+// instrumented decorator every consumer is handed. An empty URL selects the
+// disabled store: external storage is opt-in, so an instance upgraded
+// without storage settings keeps every attachment inline in the database
+// exactly as before. A present URL is checked once for its scheme - each
+// backend constructor validates its own grammar - so an unusable backend
+// fails fast instead of being silently replaced when the store is
+// constructed.
 func NewStore(cfg Config, m *Metrics) (Store, error) {
-	raw := cfg.URL
-	if raw == "" {
-		return nil, fmt.Errorf("failed to create attachment store: %w: url is required", ErrInvalidConfig)
+	if cfg.URL == "" {
+		return newInstrumentedStore(disabledStore{}, m), nil
 	}
+	raw := cfg.URL
 
 	u, err := url.Parse(raw)
 	if err != nil {
