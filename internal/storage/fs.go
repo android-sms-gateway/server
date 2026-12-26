@@ -146,6 +146,9 @@ func (s *FS) List(ctx context.Context, fn func(ObjectInfo) error) error {
 		if d.IsDir() || !d.Type().IsRegular() {
 			return nil
 		}
+		if strings.HasPrefix(d.Name(), ".tmp-") {
+			return nil
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("list canceled: %w", ctxErr)
 		}

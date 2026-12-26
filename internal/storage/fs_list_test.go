@@ -140,3 +140,35 @@ func TestFSListReportsModTimeForAging(t *testing.T) {
 	require.Equal(t, key, info.Key)
 	require.WithinDuration(t, past, info.ModTime, 2*time.Second)
 }
+
+// TestFSListSkipsTempFiles pins that in-flight Put temp files are never
+// reported as blobs: FS.Put creates .tmp-* files in the same directories
+// List walks, and a rename landing mid-walk must not fail or pollute the
+// listing (the sweep would otherwise abort the whole cycle). An aged temp
+// file is skipped too - temp files are not blobs at any age.
+func TestFSListSkipsTempFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := storage.NewFS(root)
+	require.NoError(t, err)
+
+	key := storage.Key(5, 1)
+	require.NoError(t, store.Put(ctx, key, []byte("blob")))
+
+	dir := filepath.Join(root, "inbox", "5")
+	freshTmp := filepath.Join(dir, ".tmp-fresh")
+	require.NoError(t, os.WriteFile(freshTmp, []byte("partial"), 0o600))
+	agedTmp := filepath.Join(dir, ".tmp-aged")
+	require.NoError(t, os.WriteFile(agedTmp, []byte("partial"), 0o600))
+	past := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(agedTmp, past, past))
+
+	got := []string{}
+	require.NoError(t, store.List(ctx, func(info storage.ObjectInfo) error {
+		got = append(got, info.Key)
+		return nil
+	}))
+	require.Equal(t, []string{key}, got)
+}
