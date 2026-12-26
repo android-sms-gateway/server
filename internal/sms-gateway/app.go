@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	appconfig "github.com/android-sms-gateway/server/internal/config"
+	"github.com/android-sms-gateway/server/internal/server"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/cache"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/inbox"
@@ -24,6 +25,7 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/otp"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/pubsub"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/users"
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/android-sms-gateway/server/pkg/health"
 	"github.com/capcom6/go-infra-fx/cli"
 	"github.com/capcom6/go-infra-fx/db"
@@ -48,6 +50,7 @@ func Module() fx.Option {
 		appconfig.Module(),
 		appdb.Module(),
 		openapi.Module(),
+		storage.Module(),
 		handlers.Module(),
 		users.Module(),
 		auth.Module(),
@@ -67,6 +70,7 @@ func Module() fx.Option {
 		jwt.Module(),
 		otp.Module(),
 		inbox.Module(),
+		server.Module(),
 	)
 }
 

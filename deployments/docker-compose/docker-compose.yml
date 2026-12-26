@@ -16,10 +16,14 @@ services:
       - DATABASE__USER=sms
       - DATABASE__PASSWORD=sms
       - DATABASE__DATABASE=sms
+      # External storage stays disabled unless a blob store is set here:
+      # uncomment to split over-threshold attachments to /app/data/attachments.
+      # - STORAGE__URL=file:///app/data/attachments
     ports:
       - "3000:3000"
     volumes:
       - ../../configs/config.yml:/app/config.yml:ro
+      - attachments-data:/app/data
     restart: "unless-stopped"
     depends_on:
       db:
@@ -42,10 +46,12 @@ services:
       - DATABASE__USER=sms
       - DATABASE__PASSWORD=sms
       - DATABASE__DATABASE=sms
+      # - STORAGE__URL=file:///app/data/attachments
     ports:
       - "3001:3000"
     volumes:
       - ../../configs/config.yml:/app/config.yml:ro
+      - attachments-data:/app/data
     restart: "unless-stopped"
     depends_on:
       db:
@@ -71,3 +77,8 @@ services:
 
 volumes:
   mariadb-data:
+  # Attachment blob store root, only needed when STORAGE__URL is set above.
+  # The container runs as a non-root user, so the volume must be writable by
+  # that user; a freshly created named volume is root-owned. For a bind
+  # mount, chown the host directory to the container user before starting.
+  attachments-data:

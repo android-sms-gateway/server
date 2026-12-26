@@ -130,8 +130,8 @@ Content-Type: application/json
 
 {
     "id": "LreFUt-Z3sSq0JufY9uWB",
-    "url": "https://webhook.site/7598bc37-8765-4e7d-89e0-01e7f5ea5346",
-    "event": "sms:received"
+    "url": "https://webhook.sms-gate.app/cfc4c90d-e921-4612-b371-eb4651b43c12",
+    "event": "message:sent"
 }
 
 ###

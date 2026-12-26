@@ -163,6 +163,10 @@ $RECYCLE.BIN/
 dist/
 tmp/
 
+# Attachment blob store root (runtime data)
+data/
+
+
 /configs/*
 !/configs/*.example.*
 

@@ -10,6 +10,7 @@ type Config struct {
 	Tasks    Tasks           `yaml:"tasks"`
 	Database config.Database `yaml:"database"`
 	HTTP     config.HTTP     `yaml:"http"`
+	Storage  config.Storage  `yaml:"storage"` // attachment blob store location
 }
 
 type Tasks struct {
@@ -18,6 +19,7 @@ type Tasks struct {
 	DevicesCleanup  DevicesCleanup  `yaml:"devices_cleanup"`
 	TokensCleanup   TokensCleanup   `yaml:"tokens_cleanup"`
 	InboxCleanup    InboxCleanup    `yaml:"inbox_cleanup"`
+	AttachmentSweep AttachmentSweep `yaml:"attachment_sweep"`
 }
 type MessagesHashing struct {
 	Interval Duration `yaml:"interval" envconfig:"TASKS__MESSAGES_HASHING__INTERVAL"`
@@ -43,6 +45,13 @@ type InboxCleanup struct {
 	MaxAge   Duration `yaml:"max_age"  envconfig:"TASKS__INBOX_CLEANUP__MAX_AGE"`
 }
 
+// AttachmentSweep controls the orphan-blob sweep: how often the store is
+// scanned, and how long an unreferenced blob is kept before deletion.
+type AttachmentSweep struct {
+	Interval Duration `yaml:"interval" envconfig:"TASKS__ATTACHMENT_SWEEP__INTERVAL"`
+	Grace    Duration `yaml:"grace"    envconfig:"TASKS__ATTACHMENT_SWEEP__GRACE"`
+}
+
 func Default() Config {
 	//nolint:exhaustruct_v5,mnd,goconst // default values
 	return Config{
@@ -66,6 +75,10 @@ func Default() Config {
 				Interval: Duration(24 * time.Hour),
 				MaxAge:   Duration(30 * 24 * time.Hour),
 			},
+			AttachmentSweep: AttachmentSweep{
+				Interval: Duration(24 * time.Hour),
+				Grace:    Duration(24 * time.Hour),
+			},
 		},
 		Database: config.Database{
 			Host:         "localhost",
@@ -81,6 +94,9 @@ func Default() Config {
 		HTTP: config.HTTP{
 			Listen:  "127.0.0.1:3000",
 			Proxies: []string{},
+		},
+		Storage: config.Storage{
+			URL: "", // external storage opt-in: empty keeps every attachment inline in the database
 		},
 	}
 }

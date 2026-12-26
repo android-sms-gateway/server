@@ -1,6 +1,8 @@
 package config
 
-import "time"
+import (
+	"time"
+)
 
 type GatewayMode string
 
@@ -12,16 +14,18 @@ const (
 )
 
 type Config struct {
-	Gateway  Gateway   `yaml:"gateway"`  // gateway config
-	HTTP     HTTP      `yaml:"http"`     // http server config
-	Database Database  `yaml:"database"` // database config
-	FCM      FCMConfig `yaml:"fcm"`      // firebase cloud messaging config
-	SSE      SSE       `yaml:"sse"`      // server-sent events config
-	Messages Messages  `yaml:"messages"` // messages config
-	Cache    Cache     `yaml:"cache"`    // cache (memory or redis) config
-	PubSub   PubSub    `yaml:"pubsub"`   // pubsub (memory or redis) config
-	JWT      JWT       `yaml:"jwt"`      // jwt config
-	OTP      OTP       `yaml:"otp"`      // one-time password config
+	Gateway     Gateway     `yaml:"gateway"`     // gateway config
+	HTTP        HTTP        `yaml:"http"`        // http server config
+	Database    Database    `yaml:"database"`    // database config
+	FCM         FCMConfig   `yaml:"fcm"`         // firebase cloud messaging config
+	SSE         SSE         `yaml:"sse"`         // server-sent events config
+	Messages    Messages    `yaml:"messages"`    // messages config
+	Cache       Cache       `yaml:"cache"`       // cache (memory or redis) config
+	PubSub      PubSub      `yaml:"pubsub"`      // pubsub (memory or redis) config
+	JWT         JWT         `yaml:"jwt"`         // jwt config
+	OTP         OTP         `yaml:"otp"`         // one-time password config
+	Attachments Attachments `yaml:"attachments"` // attachment inline/external split config
+	Storage     Storage     `yaml:"storage"`     // attachment blob storage backend config
 }
 
 type Gateway struct {
@@ -33,6 +37,11 @@ type Gateway struct {
 type HTTP struct {
 	Listen  string   `yaml:"listen"  envconfig:"HTTP__LISTEN"`  // listen address
 	Proxies []string `yaml:"proxies" envconfig:"HTTP__PROXIES"` // proxies
+
+	// BodyLimit is the maximum accepted request body size in bytes; requests
+	// above it are rejected with 413. The default equals fiber's own default
+	// (4194304), so an unset value changes nothing.
+	BodyLimit int64 `yaml:"body_limit" envconfig:"HTTP__BODY_LIMIT"` // maximum accepted request body size
 
 	API     API     `yaml:"api"`
 	OpenAPI OpenAPI `yaml:"openapi"`
@@ -114,7 +123,25 @@ type OTP struct {
 	Enabled bool   `yaml:"enabled" envconfig:"OTP__ENABLED"` // enable one-time code authentication for device registration
 	Length  uint8  `yaml:"length"  envconfig:"OTP__LENGTH"`  // OTP code length (min 6)
 	TTL     uint16 `yaml:"ttl"     envconfig:"OTP__TTL"`     // otp ttl in seconds
-	Retries uint8  `yaml:"retries" envconfig:"OTP__RETRIES"` // otp generation retries (collision handling)
+	Retries uint8  `yaml:"retries" envconfig:"OTP__RETRIES"` // number of retries (collision handling)
+}
+
+// Attachments controls the inline-vs-external split for attachment payloads.
+type Attachments struct {
+	// InlineMaxBytes is the largest stored value kept inline in the database;
+	// values strictly above it are written to the blob store when one is
+	// configured, or rejected when none is. Zero (unset) resolves to the HTTP
+	// body limit at mapping time, so the threshold follows that setting
+	// unless pinned explicitly.
+	InlineMaxBytes int64 `yaml:"inline_max_bytes" envconfig:"ATTACHMENTS__INLINE_MAX_BYTES"`
+}
+
+// Storage locates the attachment blob store as a single URL: file://<dir>
+// for a directory, or s3://<bucket>?<query> for an S3-compatible bucket. It
+// defaults to empty - external storage is opt-in, so an instance upgraded
+// without storage settings keeps every attachment inline in the database.
+type Storage struct {
+	URL string `yaml:"url" envconfig:"STORAGE__URL"` // blob store location: file:// directory or s3:// bucket URL
 }
 
 func Default() Config {
@@ -125,7 +152,8 @@ func Default() Config {
 			UpstreamURL: DefaultUpstreamURL,
 		},
 		HTTP: HTTP{
-			Listen: ":3000",
+			Listen:    ":3000",
+			BodyLimit: 4194304, // equals fiber.DefaultBodyLimit - no behavior change until configured
 		},
 		Database: Database{
 			Host:     "localhost",
@@ -173,6 +201,12 @@ func Default() Config {
 			Length:  6,
 			TTL:     60,
 			Retries: 3,
+		},
+		Attachments: Attachments{
+			InlineMaxBytes: 0, // unset: resolved to the HTTP body limit when the inbox config is mapped
+		},
+		Storage: Storage{
+			URL: "", // external storage opt-in: empty keeps every attachment inline in the database
 		},
 	}
 }

@@ -76,6 +76,12 @@ func parseUpload(t *testing.T, body string) (int, string, []inboxsvc.MessageInpu
 
 // TestMobileUpload_AttachmentEnvelopeIsAccepted pins that an upload with an
 // attachment is accepted and that the encrypted payload is stored verbatim.
+//
+// The body still carries the legacy device-declared "size" field: it is an
+// unknown field for the request DTO, must be ignored by decoding, and
+// AttachmentInput carries no Size field at all, so the declared number has
+// no carrier on the write path. The server-measured byte length lands on
+// the stored row instead (pinned in attachment_test).
 func TestMobileUpload_AttachmentEnvelopeIsAccepted(t *testing.T) {
 	t.Parallel()
 
@@ -111,9 +117,53 @@ func TestMobileUpload_AttachmentEnvelopeIsAccepted(t *testing.T) {
 	require.Equal(t, int64(1), att.PartID)
 	require.Equal(t, "image/jpeg", att.ContentType)
 	require.Equal(t, "$aes-256-cbc/pbkdf2-sha1$i=75000$c2FsdA==$Y2lwaGVy", att.Name)
-	require.NotNil(t, att.Size)
-	require.Equal(t, int64(102400), *att.Size)
 	require.Equal(t, []byte(attachmentEnvelope), att.Data)
+
+	// The declared 102400 never lands: AttachmentInput has no Size field
+	// (compiler-enforced), and the payload arrives byte-exact for the model
+	// mapping to measure.
+	require.Len(t, att.Data, len(attachmentEnvelope))
+}
+
+// TestMobileUpload_DeclaredSizeHasNoCarrier pins that the legacy wire
+// "size" field never reaches the domain inputs: AttachmentInput carries no
+// Size field at all, so a missing declared size and a lying declared size
+// both map to identical payload-only inputs. The server-measured byte
+// length is asserted on the stored row in attachment_test.
+func TestMobileUpload_DeclaredSizeHasNoCarrier(t *testing.T) {
+	t.Parallel()
+
+	const (
+		payloadA = "AAAA"
+		payloadB = "BBBBBBBBBB" // 10 bytes
+	)
+
+	body := `[
+  {
+    "id": "mms-002",
+    "type": "MMS_DOWNLOADED",
+    "sender": "+79990001234",
+    "content": "encrypted",
+    "isEncrypted": true,
+    "createdAt": "2026-10-21T10:30:00Z",
+    "attachments": [
+      {"partId": 1, "contentType": "image/jpeg", "name": "no-size", "data": "` + payloadA + `"},
+      {"partId": 2, "contentType": "image/png", "name": "lying-size", "size": 999999999, "data": "` + payloadB + `"}
+    ]
+  }
+]`
+
+	status, raw, msgs := parseUpload(t, body)
+
+	require.Equal(t, fiber.StatusCreated, status, "response body: %s", raw)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].Attachments, 2)
+
+	attA := msgs[0].Attachments[0]
+	require.Equal(t, []byte(payloadA), attA.Data, "payload arrives byte-exact")
+
+	attB := msgs[0].Attachments[1]
+	require.Equal(t, []byte(payloadB), attB.Data, "lying wire size must not alter the payload")
 }
 
 // TestMobileUpload_AttachmentPayloadIsNotDecoded pins that the attachment

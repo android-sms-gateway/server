@@ -23,6 +23,7 @@ http: # http server config
   listen: 127.0.0.1:3000 # listen address [HTTP__LISTEN]
   proxies:
     - "127.0.0.1" # proxy address [HTTP__PROXIES]
+  body_limit: 4194304 # maximum accepted request body size in bytes [HTTP__BODY_LIMIT]
   api:
     host: # public API host [HTTP__API__HOST]
     path: /api # public API path [HTTP__API__PATH]
@@ -53,6 +54,19 @@ otp: # otp config
   length: 6 # otp code length (min 6) [OTP__LENGTH]
   ttl: 60 # otp ttl in seconds [OTP__TTL]
   retries: 3 # otp generation retries (collision handling) [OTP__RETRIES]
+attachments: # attachment inline/external split
+  inline_max_bytes: 0 # largest attachment payload kept inline in the database; 0 = follow HTTP__BODY_LIMIT; larger values go to the blob store when one is configured below, otherwise they are rejected (413) [ATTACHMENTS__INLINE_MAX_BYTES]
+storage: # attachment blob store location as one URL; empty = external storage disabled (over-limit attachments are rejected)
+  # file://<path> - directory for the filesystem backend; the path after
+  #   file:// is used verbatim (relative like ./data/attachments or absolute).
+  # s3://<bucket>?<query> - bucket is the URL host; query parts select:
+  #   region           = S3 region the bucket lives in
+  #   endpoint         = S3 API endpoint URL (empty = AWS default; an http://
+  #     prefix connects without TLS, https:// or no prefix uses TLS)
+  #   force_path_style = address the bucket by path instead of subdomain (true/false)
+  #   access_key_id + secret_access_key = bucket credential (both or neither;
+  #     when omitted the S3 library reads its own environment credentials)
+  url: "" # blob store location [STORAGE__URL]; e.g. file://./data/attachments
 
 ## Worker Config ##
 
@@ -68,3 +82,6 @@ tasks: # tasks config
   tokens_cleanup:
     interval: 24h # task execution interval [TASKS__TOKENS_CLEANUP__INTERVAL]
     max_age: 1h # grace period past expiration before deletion [TASKS__TOKENS_CLEANUP__MAX_AGE]
+  attachment_sweep:
+    interval: 24h # how often the store is scanned for orphan blobs [TASKS__ATTACHMENT_SWEEP__INTERVAL]
+    grace: 24h # how long an unreferenced blob is kept before deletion [TASKS__ATTACHMENT_SWEEP__GRACE]
