@@ -138,26 +138,26 @@ groups:
   - name: server:jwt:alerts
     rules:
       - alert: HighJWTValidationErrorRateWarning
-        expr: sum(rate(sms_auth_jwt_tokens_validated_total{status="error"}[5m])) / (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) OR vector(0)) > 0.05
+        expr: (sum(rate(sms_auth_jwt_tokens_validated_total{status="error"}[5m])) / (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) OR vector(0)) > 0.5) and (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) > 1)
         for: 5m
         labels:
           severity: warning
           service: jwt
         annotations:
           summary: "High JWT validation error rate (Warning)"
-          description: "JWT validation error ratio is {{ $value | humanizePercentage }} over the last 5 minutes (threshold: 5%)"
-          runbook: "Check the JWT dashboard and auth module logs for validation errors"
+          description: "JWT validation error ratio is {{ $value | humanizePercentage }} over the last 5 minutes (threshold: 50% with total volume > 1/s)"
+          runbook: "Check the JWT dashboard and auth module logs for validation errors. A single broken client looping on token refresh can hold this ratio near 35% at ~2/s indefinitely; confirm volume before treating it as an auth outage"
           dashboard: "http://grafana/d/jwt-metrics"
 
       - alert: HighJWTValidationErrorRateCritical
-        expr: sum(rate(sms_auth_jwt_tokens_validated_total{status="error"}[5m])) / (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) OR vector(0)) > 0.1
+        expr: (sum(rate(sms_auth_jwt_tokens_validated_total{status="error"}[5m])) / (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) OR vector(0)) > 0.6) and (sum(rate(sms_auth_jwt_tokens_validated_total[5m])) > 1)
         for: 5m
         labels:
           severity: critical
           service: jwt
         annotations:
           summary: "High JWT validation error rate (Critical)"
-          description: "JWT validation error ratio is {{ $value | humanizePercentage }} over the last 5 minutes (threshold: 10%)"
+          description: "JWT validation error ratio is {{ $value | humanizePercentage }} over the last 5 minutes (threshold: 60% with total volume > 1/s)"
           runbook: "Check the JWT dashboard and auth module logs for validation errors"
           dashboard: "http://grafana/d/jwt-metrics"
 
@@ -210,26 +210,26 @@ groups:
           dashboard: "http://grafana/d/jwt-metrics"
 
       - alert: HighJWTRefreshLatencyWarning
-        expr: histogram_quantile(0.99, rate(sms_auth_jwt_refresh_duration_seconds_bucket[5m])) > 0.2
+        expr: (histogram_quantile(0.99, rate(sms_auth_jwt_refresh_duration_seconds_bucket[5m])) > 0.2) and (rate(sms_auth_jwt_refresh_duration_seconds_count[5m]) > 0.1)
         for: 10m
         labels:
           severity: warning
           service: jwt
         annotations:
           summary: "High JWT refresh latency p99 (Warning)"
-          description: "JWT refresh p99 latency is {{ $value }}s (threshold: 0.2s)"
-          runbook: "Check the JWT dashboard and auth module logs for slow refreshes"
+          description: "JWT refresh p99 latency is {{ $value }}s (threshold: 0.2s, requires > 0.1 refreshes/s)"
+          runbook: "Check the JWT dashboard and auth module logs for slow refreshes. The 0.1/s floor suppresses low-volume quantile noise (~0.04-0.06 refreshes/s baseline)."
           dashboard: "http://grafana/d/jwt-metrics"
 
       - alert: HighJWTRefreshLatencyCritical
-        expr: histogram_quantile(0.99, rate(sms_auth_jwt_refresh_duration_seconds_bucket[5m])) > 0.5
+        expr: (histogram_quantile(0.99, rate(sms_auth_jwt_refresh_duration_seconds_bucket[5m])) > 0.5) and (rate(sms_auth_jwt_refresh_duration_seconds_count[5m]) > 0.1)
         for: 10m
         labels:
           severity: critical
           service: jwt
         annotations:
           summary: "High JWT refresh latency p99 (Critical)"
-          description: "JWT refresh p99 latency is {{ $value }}s (threshold: 0.5s)"
+          description: "JWT refresh p99 latency is {{ $value }}s (threshold: 0.5s, requires > 0.1 refreshes/s)"
           runbook: "Check the JWT dashboard and auth module logs for slow refreshes"
           dashboard: "http://grafana/d/jwt-metrics"
 
@@ -260,15 +260,15 @@ groups:
           dashboard: "http://grafana/d/messages-metrics"
 
       - alert: HighRateLimitingActivity
-        expr: sum(increase(sms_messages_limiter_checks_total{result="limited"}[5m])) > 100
+        expr: sum(increase(sms_messages_limiter_checks_total{result="limited"}[5m])) > 1000
         for: 10m
         labels:
           severity: warning
           service: messages
         annotations:
           summary: "High rate limiting activity detected"
-          description: "Devices are being rate-limited at a high rate ({{ $value }} limited checks in 5m). Review queue capacity configuration or investigate potential abuse."
-          runbook: "Check the Messages dashboard for batch size and query error panels. Review QueueConfig settings (MaxPending, MaxPendingAge, MaxFailed)."
+          description: "Devices are being rate-limited at a high rate ({{ $value }} limited checks in 5m, threshold: 1000). Review queue capacity configuration or investigate potential abuse."
+          runbook: "Check the Messages dashboard for batch size and query error panels. Review QueueConfig settings (MaxPending, MaxPendingAge, MaxFailed). Baseline is ~120-260 limited checks/5m from stuck Pending messages on offline devices; >1000/5m sustained means new enqueue pressure, not just backlog."
           dashboard: "http://grafana/d/messages-metrics"
 
   - name: server:online:alerts
@@ -310,26 +310,26 @@ groups:
           dashboard: "http://grafana/d/online-metrics"
 
       - alert: HighPersistenceLatencyWarning
-        expr: histogram_quantile(0.99, sum(rate(sms_online_persistence_latency_seconds_bucket[5m])) by (le)) > 0.2
+        expr: (histogram_quantile(0.99, sum(rate(sms_online_persistence_latency_seconds_bucket[5m])) by (le)) > 0.2) and (sum(rate(sms_online_persistence_latency_seconds_count[5m])) > 0.1)
         for: 5m
         labels:
           severity: warning
           service: online
         annotations:
           summary: "High persistence latency p99 (Warning)"
-          description: "p99 persistence latency is {{ $value }}s over the last 5 minutes (threshold: 0.2s)"
-          runbook: "Check the Online dashboard and database latency"
+          description: "p99 persistence latency is {{ $value }}s over the last 5 minutes (threshold: 0.2s, requires > 0.1 observations/s)"
+          runbook: "Check the Online dashboard and database latency. The 0.1/s floor suppresses the ~5-observation/5m quantile artifact: at idle volume the p99 interpolates between the 0.1s and 0.25s buckets without real DB slowness (persistence errors stay 0)."
           dashboard: "http://grafana/d/online-metrics"
 
       - alert: HighPersistenceLatencyCritical
-        expr: histogram_quantile(0.99, sum(rate(sms_online_persistence_latency_seconds_bucket[5m])) by (le)) > 0.5
+        expr: (histogram_quantile(0.99, sum(rate(sms_online_persistence_latency_seconds_bucket[5m])) by (le)) > 0.5) and (sum(rate(sms_online_persistence_latency_seconds_count[5m])) > 0.1)
         for: 5m
         labels:
           severity: critical
           service: online
         annotations:
           summary: "High persistence latency p99 (Critical)"
-          description: "p99 persistence latency is {{ $value }}s over the last 5 minutes (threshold: 0.5s)"
+          description: "p99 persistence latency is {{ $value }}s over the last 5 minutes (threshold: 0.5s, requires > 0.1 observations/s)"
           runbook: "Check the Online dashboard and database latency"
           dashboard: "http://grafana/d/online-metrics"
 
