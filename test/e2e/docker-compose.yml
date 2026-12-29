@@ -18,6 +18,7 @@ services:
       - DATABASE__DATABASE=sms-public
       - GATEWAY__MODE=public
       - FCM__CREDENTIALS_JSON=${FCM__CREDENTIALS_JSON}
+      - STORAGE__URL=file:///tmp/attachments
     ports:
       - "3000:3000"
     volumes:
@@ -46,6 +47,7 @@ services:
       - DATABASE__DATABASE=sms-private
       - GATEWAY__MODE=private
       - GATEWAY__PRIVATE_TOKEN=123456789
+      - STORAGE__URL=file:///tmp/attachments
     ports:
       - "3001:3000"
     volumes:

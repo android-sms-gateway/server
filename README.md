@@ -41,6 +41,7 @@ SMSGate Server is the backend of the SMSGate ecosystem. It accepts SMS/MMS dispa
 - JWT authentication with scopes and token refresh
 - OTP-based device registration
 - Inbox and settings APIs
+- Optional external blob storage for large inbox attachments (filesystem or S3-compatible bucket, configured with `STORAGE__URL`); attachments over the inline threshold are written there instead of the database
 - Public and private deployment modes
 - Redis-backed cache and pub/sub for multi-replica deployments
 - Prometheus metrics at `/metrics`
@@ -92,7 +93,7 @@ make db-upgrade # apply migrations
 
 ## ⚙️ Configuration
 
-A starter configuration template lives in [configs/config.example.yml](configs/config.example.yml); copy it to `configs/config.yml`. Every key can be overridden by env vars using `SECTION__KEY` (e.g. `DATABASE__HOST`, `GATEWAY__MODE`). Key sections: `database`, `gateway`, `http`, `fcm`, `sse`, `messages`, `cache`, `pubsub`, `jwt`, `otp`, plus `tasks` (worker only).
+A starter configuration template lives in [configs/config.example.yml](configs/config.example.yml); copy it to `configs/config.yml`. Every key can be overridden by env vars using `SECTION__KEY` (e.g. `DATABASE__HOST`, `GATEWAY__MODE`). Key sections: `database`, `gateway`, `http` (including `http.body_limit`), `fcm`, `sse`, `messages`, `cache`, `pubsub`, `jwt`, `otp`, `attachments` (`inline_max_bytes`) and `storage` (`url`, opt-in blob store for large inbox attachments), plus `tasks` (worker only).
 
 ```bash
 export GATEWAY__MODE=private
@@ -107,13 +108,14 @@ See [configs/config.example.yml](configs/config.example.yml) for starter configu
 
 The background worker runs periodic tasks controlled by the `tasks` config section:
 
-| Task               | Default Interval | Purpose                                                                               |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------- |
-| `messages_hashing` | `168h` (7 days)  | Hash processed messages to avoid plain text storage                                   |
-| `messages_cleanup` | `24h`            | Delete messages older than `max_age` (default `720h` / 30 days)                       |
-| `devices_cleanup`  | `24h`            | Remove inactive devices older than `max_age` (default `8760h` / 1 year)               |
-| `tokens_cleanup`   | `24h`            | Revoke expired tokens past `max_age` grace (default `1h`)                             |
-| `inbox_cleanup`    | `24h`            | Delete inbox messages and attachments older than `max_age` (default `720h` / 30 days) |
+| Task               | Default Interval | Purpose                                                                                                                                      |
+| ------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `messages_hashing` | `168h` (7 days)  | Hash processed messages to avoid plain text storage                                                                                          |
+| `messages_cleanup` | `24h`            | Delete messages older than `max_age` (default `720h` / 30 days)                                                                              |
+| `devices_cleanup`  | `24h`            | Remove inactive devices older than `max_age` (default `8760h` / 1 year)                                                                      |
+| `tokens_cleanup`   | `24h`            | Revoke expired tokens past `max_age` grace (default `1h`)                                                                                    |
+| `inbox_cleanup`    | `24h`            | Delete inbox messages and attachments older than `max_age` (default `720h` / 30 days)                                                        |
+| `attachment_sweep` | `24h`            | Delete unreferenced attachment blobs from the external store past the `grace` window (default `24h`); no-op when no blob store is configured |
 
 ## 🔐 Authentication
 

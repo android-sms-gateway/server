@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"github.com/android-sms-gateway/server/internal/worker/tasks/attachments"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/devices"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/inbox"
 	"github.com/android-sms-gateway/server/internal/worker/tasks/messages"
@@ -17,5 +18,6 @@ func Module() fx.Option {
 		devices.Module(),
 		tokens.Module(),
 		inbox.Module(),
+		attachments.Module(),
 	)
 }

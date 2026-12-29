@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/android-sms-gateway/server/internal/worker/config"
 	"github.com/android-sms-gateway/server/internal/worker/executor"
 	"github.com/android-sms-gateway/server/internal/worker/locker"
@@ -32,6 +33,7 @@ func Run(version healthfx.Version) {
 func module() fx.Option {
 	return fx.Module(
 		"worker",
+		storage.Module(),
 		locker.Module(),
 		tasks.Module(),
 		executor.Module(),

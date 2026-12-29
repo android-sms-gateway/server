@@ -34,7 +34,7 @@ func NewMobileController(
 }
 
 func (h *MobileController) Register(router fiber.Router) {
-	router.Use(errorHandler)
+	router.Use(errorHandler(h.Logger))
 	router.Post("", deviceauth.WithDevice(h.post))
 }
 
@@ -46,6 +46,7 @@ func (h *MobileController) Register(router fiber.Router) {
 //	@Param			request	body	smsgateway.MobilePostInboxRequest	true	"Batch of inbox messages"
 //	@Success		201		"Created"
 //	@Failure		400		{object}	smsgateway.ErrorResponse	"Invalid request"
+//	@Failure		413		{object}	smsgateway.ErrorResponse	"Attachment too large"
 //	@Failure		500		{object}	smsgateway.ErrorResponse	"Internal server error"
 //	@Router			/mobile/v1/inbox [post]
 //
@@ -59,6 +60,8 @@ func (h *MobileController) post(device devices.Device, c *fiber.Ctx) error {
 	msgs := toMessageInputs(req)
 
 	if err := h.inboxSvc.InsertBatch(c.Context(), device.ID, msgs); err != nil {
+		// errorHandler owns the mapping: domain sentinels keep their detail
+		// as a 4xx, infrastructure failures are logged and genericized there.
 		return fmt.Errorf("failed to insert inbox messages: %w", err)
 	}
 
@@ -91,16 +94,21 @@ func toMessageInputs(req smsgateway.MobilePostInboxRequest) []inbox.MessageInput
 // toAttachmentInputs maps the upload attachments to the domain inputs.
 //
 // The attachment payload is the opaque encryption envelope of the device, it is
-// stored and served verbatim.
+// stored and served verbatim. Size is not carried on the input: no type on the
+// write path has a size field, so a size declared on the wire has nowhere to
+// land. The byte length is derived server-side where the bytes are - the model
+// mapping derives it for inline rows, the blob link records it for external
+// rows.
 func toAttachmentInputs(atts []smsgateway.MobilePostInboxRequestItemAttachment) []inbox.AttachmentInput {
 	inputs := make([]inbox.AttachmentInput, 0, len(atts))
 	for _, a := range atts {
 		inputs = append(inputs, inbox.AttachmentInput{
-			PartID:      a.PartID,
-			ContentType: a.ContentType,
-			Name:        a.Name,
-			Size:        a.Size,
-			Data:        []byte(a.Data),
+			AttachmentBase: inbox.AttachmentBase{
+				PartID:      a.PartID,
+				ContentType: a.ContentType,
+				Name:        a.Name,
+			},
+			Data: []byte(a.Data),
 		})
 	}
 
