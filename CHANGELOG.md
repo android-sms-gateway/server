@@ -4,9 +4,36 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### New Features
+
+#### Attachment storage
+
+- **External blob store for large inbox attachments** — with `STORAGE__URL` set (`file://<path>` for a directory or `s3://<bucket>` for an S3-compatible bucket), inbox attachment payloads larger than the inline limit are written to the blob store instead of the database; the database keeps a storage key and the payload is streamed from the store on download. `ATTACHMENTS__INLINE_MAX_BYTES` sets the split point (default `0` follows `HTTP__BODY_LIMIT`, default `4194304` bytes); with no blob store configured, larger payloads are rejected with HTTP 413 as before. The background worker gains an `attachment_sweep` task (interval `24h`, grace `24h`) that deletes blobs no longer referenced by any attachment row. Requires migration `20261210000000` (`make db-upgrade`), which makes `inbox_attachments.data` nullable and adds `inbox_attachments.storage_key`.
+
+## [1.54.4] - 2026-12-25
+
+### New Features
+
+#### Webhooks
+
+- **`message:*` webhook event names** — webhook registrations now accept the `message:sent`, `message:delivered`, `message:failed` and `message:cancelled` event names alongside the legacy `sms:*` names. Both families are accepted; registrations made under either name remain valid.
+
+## [1.54.3] - 2026-12-18
+
 ### Bug Fixes
 
 - **Push send timeout** — the push timeout now applies to each message individually instead of the whole batch, so one slow recipient no longer times out the other notifications. `FCM__TIMEOUT_SECONDS` sets the per-message limit and is raised to a minimum of 10 seconds (previously 1 second). Messages in a batch are sent concurrently, up to 20 at a time, and tokens rejected as unregistered are blacklisted immediately instead of being retried.
+
+### Maintenance
+
+- **Workflow labels** — the `pr-labels` workflow now also runs on `pull_request` events.
+
+## [1.54.2] - 2026-12-14
+
+### Maintenance
+
+- **Linting** — `lo.ToPtr` call sites replaced with the built-in `new`.
+- **Documentation** — clarified that in private mode the private token is required only for new accounts; existing accounts enroll additional devices with their credentials.
 
 ## [1.54.1] - 2026-12-10
 

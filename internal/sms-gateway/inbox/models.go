@@ -45,15 +45,27 @@ func newMessageModel(deviceID string, input MessageInput) *messageModel {
 	}
 }
 
+// newAttachmentModel maps an input to its row. Size is derived here, never
+// carried: when the payload is present (inline row) it is the byte length
+// of these bytes; when it is nil (external insert, or a future phase-1 row
+// with no payload yet) the column stays NULL until the blob link records
+// the length. StorageKey is never set here either: it stays nil (NULL at
+// insert), and the key arrives only via the post-insert UPDATE.
 func newAttachmentModel(input AttachmentInput) attachmentModel {
+	var size *int64
+	if input.Data != nil {
+		sz := int64(len(input.Data))
+		size = &sz
+	}
 	return attachmentModel{
 		ID:          0,
 		MessageID:   0,
 		PartID:      input.PartID,
 		ContentType: input.ContentType,
 		Name:        input.Name,
-		Size:        input.Size,
+		Size:        size,
 		Data:        input.Data,
+		StorageKey:  nil,
 	}
 }
 
@@ -84,13 +96,14 @@ func (m *messageModel) toDomain() Message {
 }
 
 type attachmentModel struct {
-	ID          uint64 `gorm:"primaryKey;type:BIGINT UNSIGNED;autoIncrement"`
-	MessageID   uint64 `gorm:"not null;type:BIGINT UNSIGNED;uniqueIndex:unq_inbox_att_msg_part,priority:1"`
-	PartID      int64  `gorm:"not null;type:BIGINT;uniqueIndex:unq_inbox_att_msg_part,priority:2"`
-	ContentType string `gorm:"not null;type:varchar(128)"`
-	Name        string `gorm:"not null;type:varchar(512)"`
-	Size        *int64 `gorm:"type:BIGINT"`
-	Data        []byte `gorm:"not null;type:LONGBLOB"`
+	ID          uint64  `gorm:"primaryKey;type:BIGINT UNSIGNED;autoIncrement"`
+	MessageID   uint64  `gorm:"not null;type:BIGINT UNSIGNED;uniqueIndex:unq_inbox_att_msg_part,priority:1"`
+	PartID      int64   `gorm:"not null;type:BIGINT;uniqueIndex:unq_inbox_att_msg_part,priority:2"`
+	ContentType string  `gorm:"not null;type:varchar(128)"`
+	Name        string  `gorm:"not null;type:varchar(512)"`
+	Size        *int64  `gorm:"type:BIGINT"`
+	Data        []byte  `gorm:"type:LONGBLOB"`
+	StorageKey  *string `gorm:"type:varchar(512)"`
 }
 
 func (*attachmentModel) TableName() string {
@@ -99,15 +112,16 @@ func (*attachmentModel) TableName() string {
 
 func (m *attachmentModel) toDomain() Attachment {
 	return Attachment{
-		AttachmentInput: AttachmentInput{
+		AttachmentBase: AttachmentBase{
 			PartID:      m.PartID,
 			ContentType: m.ContentType,
 			Name:        m.Name,
-			Size:        m.Size,
-			Data:        m.Data,
 		},
-
-		ID: m.ID,
+		Size:       m.Size,
+		StorageKey: m.StorageKey,
+		Reader:     nil,
+		StreamSize: 0,
+		ID:         m.ID,
 	}
 }
 

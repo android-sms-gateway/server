@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/android-sms-gateway/server/internal/server"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/inbox"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/jwt"
@@ -15,6 +16,7 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/sse"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/otp"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/pubsub"
+	"github.com/android-sms-gateway/server/internal/storage"
 	"github.com/capcom6/go-infra-fx/config"
 	"github.com/capcom6/go-infra-fx/db"
 	"github.com/capcom6/go-infra-fx/http"
@@ -48,6 +50,9 @@ func Module() fx.Option {
 
 				WriteTimeout: writeTimeout, // SSE requires longer timeout
 			}
+		}),
+		fx.Provide(func(cfg Config) server.Config {
+			return server.Config{BodyLimit: cfg.HTTP.BodyLimit}
 		}),
 		fx.Provide(func(cfg Config) db.Config {
 			return db.Config{
@@ -140,8 +145,26 @@ func Module() fx.Option {
 		fx.Provide(func(_ Config) devices.Config {
 			return devices.Config{}
 		}),
-		fx.Provide(func(_ Config) inbox.Config {
-			return inbox.Config{}
+		fx.Provide(func(cfg Config) inbox.Config {
+			// Unset (or non-positive) inline limit follows the HTTP body
+			// limit, so raising that limit alone raises both the split
+			// point and, with no blob store, the hard cap on attachments.
+			// An explicit value always wins. The last fallback mirrors the
+			// Default() body limit for an explicit zero body limit.
+			inlineMaxBytes := cfg.Attachments.InlineMaxBytes
+			if inlineMaxBytes <= 0 {
+				inlineMaxBytes = cfg.HTTP.BodyLimit
+			}
+			if inlineMaxBytes <= 0 {
+				inlineMaxBytes = 4194304 // equals fiber.DefaultBodyLimit, as in Default()
+			}
+
+			return inbox.Config{
+				InlineMaxBytes: inlineMaxBytes,
+			}
+		}),
+		fx.Provide(func(cfg Config) storage.Config {
+			return storage.Config{URL: cfg.Storage.URL}
 		}),
 		fx.Provide(func(cfg Config) sse.Config {
 			return sse.NewConfig(
