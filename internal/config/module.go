@@ -13,6 +13,7 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/devices"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/messages"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/push"
+	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/settings"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/sse"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/otp"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/pubsub"
@@ -102,6 +103,11 @@ func Module() fx.Option {
 			return auth.Config{
 				Mode:         auth.Mode(cfg.Gateway.Mode),
 				PrivateToken: cfg.Gateway.PrivateToken,
+			}
+		}),
+		fx.Provide(func(cfg Config) settings.Config {
+			return settings.Config{
+				PrivateMode: cfg.Gateway.Mode == GatewayModePrivate,
 			}
 		}),
 		fx.Provide(func(cfg Config) handlers.Config {

@@ -7,12 +7,18 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type repository struct {
+type Repository struct {
 	db *gorm.DB
 }
 
+func NewRepository(db *gorm.DB) *Repository {
+	return &Repository{
+		db: db,
+	}
+}
+
 // GetSettings retrieves the device settings for a user by their userID.
-func (r *repository) GetSettings(userID string) (*DeviceSettings, error) {
+func (r *Repository) GetSettings(userID string) (*DeviceSettings, error) {
 	settings := new(DeviceSettings)
 	err := r.db.Where("user_id = ?", userID).Limit(1).Find(settings).Error
 	if err != nil {
@@ -26,7 +32,7 @@ func (r *repository) GetSettings(userID string) (*DeviceSettings, error) {
 }
 
 // UpdateSettings updates the settings for a user.
-func (r *repository) UpdateSettings(settings *DeviceSettings) (*DeviceSettings, error) {
+func (r *Repository) UpdateSettings(settings *DeviceSettings) (*DeviceSettings, error) {
 	var updatedSettings *DeviceSettings
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		source := new(DeviceSettings)
@@ -67,7 +73,7 @@ func (r *repository) UpdateSettings(settings *DeviceSettings) (*DeviceSettings, 
 // ReplaceSettings replaces the settings for a user.
 //
 // This function will overwrite all existing settings for the user.
-func (r *repository) ReplaceSettings(settings *DeviceSettings) (*DeviceSettings, error) {
+func (r *Repository) ReplaceSettings(settings *DeviceSettings) (*DeviceSettings, error) {
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		return tx.Save(settings).Error
 	})
@@ -77,10 +83,4 @@ func (r *repository) ReplaceSettings(settings *DeviceSettings) (*DeviceSettings,
 	}
 
 	return settings, nil
-}
-
-func newRepository(db *gorm.DB) *repository {
-	return &repository{
-		db: db,
-	}
 }

@@ -1,12 +1,7 @@
 package settings
 
 import (
-	"errors"
 	"fmt"
-)
-
-var (
-	ErrInvalidField = errors.New("invalid field")
 )
 
 //nolint:gochecknoglobals // private constants

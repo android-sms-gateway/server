@@ -7,7 +7,6 @@ import (
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers/base"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers/middlewares/permissions"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/handlers/middlewares/userauth"
-	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/devices"
 	"github.com/android-sms-gateway/server/internal/sms-gateway/modules/settings"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
@@ -18,7 +17,6 @@ import (
 type thirdPartyControllerParams struct {
 	fx.In
 
-	DevicesSvc  *devices.Service
 	SettingsSvc *settings.Service
 
 	Validator *validator.Validate
@@ -28,7 +26,6 @@ type thirdPartyControllerParams struct {
 type ThirdPartyController struct {
 	base.Handler
 
-	devicesSvc  *devices.Service
 	settingsSvc *settings.Service
 }
 
@@ -38,7 +35,6 @@ func NewThirdPartyController(params thirdPartyControllerParams) *ThirdPartyContr
 			Logger:    params.Logger,
 			Validator: params.Validator,
 		},
-		devicesSvc:  params.DevicesSvc,
 		settingsSvc: params.SettingsSvc,
 	}
 }
@@ -86,14 +82,12 @@ func (h *ThirdPartyController) put(userID string, c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("Invalid settings format: %v", err))
 	}
 
-	settings := make(map[string]any)
-
-	if err := c.BodyParser(&settings); err != nil {
+	body := make(map[string]any)
+	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("failed to parse request body: %v", err))
 	}
 
-	updated, err := h.settingsSvc.ReplaceSettings(userID, settings)
-
+	updated, err := h.settingsSvc.ReplaceSettings(userID, body)
 	if err != nil {
 		return fmt.Errorf("failed to update settings: %w", err)
 	}
@@ -122,13 +116,12 @@ func (h *ThirdPartyController) patch(userID string, c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("Invalid settings format: %v", err))
 	}
 
-	settings := make(map[string]any)
-
-	if err := c.BodyParser(&settings); err != nil {
+	body := make(map[string]any)
+	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("failed to parse request body: %v", err))
 	}
 
-	updated, err := h.settingsSvc.UpdateSettings(userID, settings)
+	updated, err := h.settingsSvc.UpdateSettings(userID, body)
 	if err != nil {
 		return fmt.Errorf("failed to update settings: %w", err)
 	}
@@ -137,6 +130,7 @@ func (h *ThirdPartyController) patch(userID string, c *fiber.Ctx) error {
 }
 
 func (h *ThirdPartyController) Register(app fiber.Router) {
+	app.Use(errorHandler(h.Logger))
 	app.Get("", permissions.RequireScope(ScopeRead), userauth.WithUserID(h.get))
 	app.Patch("", permissions.RequireScope(ScopeWrite), userauth.WithUserID(h.patch))
 	app.Put("", permissions.RequireScope(ScopeWrite), userauth.WithUserID(h.put))
