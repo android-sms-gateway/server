@@ -13,7 +13,7 @@ func Module() fx.Option {
 			return log.Named("settings")
 		}),
 		fx.Provide(
-			newRepository,
+			NewRepository,
 			fx.Private,
 		),
 		fx.Provide(
