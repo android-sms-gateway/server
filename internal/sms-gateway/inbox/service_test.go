@@ -14,14 +14,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
 const (
-	testDeviceID = "dev-test-0000000001"
-	testUserID   = "user-test-1"
+	testDeviceID  = "dev-test-0000000001"
+	testDeviceID2 = "dev-test-0000000002"
+	testUserID    = "user-test-1"
+	otherUserID   = "user-test-2"
 
 	// inlineMax is the threshold under test; boundary cases use it instead of
 	// the production default so the payloads stay small.
@@ -170,7 +173,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	)
 	require.NoError(t, err)
 
-	logCore, logs := observer.New(zap.ErrorLevel)
+	// WarnLevel so ambiguity warnings (and errors) are both observable.
+	logCore, logs := observer.New(zap.WarnLevel)
 	logger := zap.New(logCore)
 
 	repo := inbox.NewRepository(db)
@@ -473,6 +477,143 @@ func TestInsertBatchNoStoreOverLimitRejectsWholeBatch(t *testing.T) {
 	require.ErrorIs(t, err, inbox.ErrAttachmentTooLarge)
 	require.Equal(t, int64(0), countRows(t, env.db, "inbox"))
 	require.Equal(t, int64(0), countRows(t, env.db, "inbox_attachments"))
+}
+
+// seedSecondDevice registers a second device under the test user plus a
+// device owned by another user, for cross-device lookup cases. Callers
+// seed the same ext_id on both devices explicitly.
+func seedSecondDevice(t *testing.T, env *testEnv) {
+	t.Helper()
+	require.NoError(t, env.db.Exec(
+		`INSERT INTO devices (id, user_id) VALUES (?, ?)`, testDeviceID2, testUserID,
+	).Error)
+	require.NoError(t, env.db.Exec(
+		`INSERT INTO devices (id, user_id) VALUES (?, ?)`, "dev-test-0000000003", otherUserID,
+	).Error)
+}
+
+// labeledPart builds a small inline attachment with caller-chosen partID
+// and payload, so two devices can be told apart by content.
+func labeledPart(partID int64, payload string) inbox.AttachmentInput {
+	return inbox.AttachmentInput{
+		AttachmentBase: inbox.AttachmentBase{
+			PartID:      partID,
+			ContentType: "image/jpeg",
+			Name:        "part",
+		},
+		Data: []byte(payload),
+	}
+}
+
+func readAttachment(t *testing.T, env *testEnv, userID string, partID int64) []byte {
+	extID := "msg-shared"
+	t.Helper()
+	att, err := env.svc.GetAttachment(context.Background(), userID, extID, partID)
+	require.NoError(t, err)
+	require.NotNil(t, att.Reader)
+	t.Cleanup(func() { _ = att.Reader.Close() })
+	got, err := io.ReadAll(att.Reader)
+	require.NoError(t, err)
+	return got
+}
+
+// TestGetAttachmentSameExtIDAcrossDevices pins the PR #491 regression: the
+// same MMS (same ext_id) uploaded from two handsets with disjoint partIds.
+// A download must resolve the part from the row that actually carries it,
+// not the first inbox row for the user.
+func TestGetAttachmentSameExtIDAcrossDevices(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	seedSecondDevice(t, env)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(1, "dev1-part1")),
+	}))
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID2, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(7, "dev2-part7")),
+	}))
+
+	require.Equal(t, []byte("dev1-part1"), readAttachment(t, env, testUserID, 1))
+	require.Equal(t, []byte("dev2-part7"), readAttachment(t, env, testUserID, 7),
+		"part existing only on the second handset must resolve, not 404")
+
+	require.Zero(t, env.logs.FilterMessage("ambiguous attachment part across devices; serving lowest message id").Len(),
+		"disjoint parts are unambiguous and must not warn")
+}
+
+// TestGetAttachmentUnknownPartSameExtID pins that a partId absent from
+// every device row for the ext_id is still ErrNotFound.
+func TestGetAttachmentUnknownPartSameExtID(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	seedSecondDevice(t, env)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(1, "dev1-part1")),
+	}))
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID2, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(7, "dev2-part7")),
+	}))
+
+	_, err := env.svc.GetAttachment(ctx, testUserID, "msg-shared", 99)
+	require.ErrorIs(t, err, inbox.ErrNotFound)
+}
+
+// TestGetAttachmentOverlappingPartIDDeterministic pins the accepted
+// option-A limitation: same partId on both handsets resolves to the
+// lowest inbox row id, deterministically.
+func TestGetAttachmentOverlappingPartIDDeterministic(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	seedSecondDevice(t, env)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(1, "dev1-part1")),
+	}))
+	require.NoError(t, env.svc.InsertBatch(ctx, testDeviceID2, []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(1, "dev2-part1")),
+	}))
+
+	require.Equal(t, []byte("dev1-part1"), readAttachment(t, env, testUserID, 1),
+		"first-inserted (lowest id) row wins deterministically under option A")
+
+	filtered := env.logs.FilterMessage("ambiguous attachment part across devices; serving lowest message id")
+	require.Equal(t, 1, filtered.Len(), "overlapping partId must warn exactly once")
+	entry := filtered.All()[0]
+	require.Equal(t, zapcore.WarnLevel, entry.Level)
+	require.Equal(t, "msg-shared", entry.ContextMap()["ext_id"])
+	require.Equal(t, int64(1), entry.ContextMap()["part_id"])
+	require.Equal(t, int64(2), entry.ContextMap()["candidates"])
+}
+
+// TestGetAttachmentCrossUserSameExtIDNotServed pins ownership: a part that
+// exists only on another user's device is never served.
+func TestGetAttachmentCrossUserSameExtIDNotServed(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	seedSecondDevice(t, env)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	require.NoError(t, env.svc.InsertBatch(ctx, "dev-test-0000000003", []inbox.MessageInput{
+		testMessage("msg-shared", now, labeledPart(7, "other-part7")),
+	}))
+
+	_, err := env.svc.GetAttachment(ctx, testUserID, "msg-shared", 7)
+	require.ErrorIs(t, err, inbox.ErrNotFound)
+
+	require.Equal(t, []byte("other-part7"), readAttachment(t, env, otherUserID, 7),
+		"owner still resolves its own part")
 }
 
 // TestInsertBatchInlineStaysInline pins that a payload exactly at the

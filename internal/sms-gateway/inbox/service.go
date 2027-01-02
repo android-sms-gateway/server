@@ -153,14 +153,19 @@ func (s *Service) GetAttachment(
 	messageExtID string,
 	partID int64,
 ) (*Attachment, error) {
-	msg, err := s.inbox.findMessageByExtID(ctx, messageExtID, userID)
+	row, candidates, err := s.inbox.findAttachmentByExtID(ctx, messageExtID, userID, partID)
 	if err != nil {
 		return nil, err
 	}
 
-	row, err := s.inbox.findAttachment(ctx, msg.ID, partID)
-	if err != nil {
-		return nil, err
+	if candidates > 1 {
+		s.logger.Warn(
+			"ambiguous attachment part across devices; serving lowest message id",
+			zap.String("ext_id", messageExtID),
+			zap.Int64("part_id", partID),
+			zap.Uint64("chosen_message_id", row.MessageID),
+			zap.Int("candidates", candidates),
+		)
 	}
 
 	att := row.toDomain()
@@ -171,7 +176,7 @@ func (s *Service) GetAttachment(
 			if errors.Is(openErr, storage.ErrNotFound) {
 				s.logger.Error(
 					"attachment blob missing",
-					zap.Uint64("message_id", msg.ID),
+					zap.Uint64("message_id", row.MessageID),
 					zap.Int64("part_id", partID),
 					zap.String("storage_key", *row.StorageKey),
 					zap.Error(openErr),
@@ -188,7 +193,7 @@ func (s *Service) GetAttachment(
 	case row.Data == nil:
 		s.logger.Error(
 			"attachment row has no payload",
-			zap.Uint64("message_id", msg.ID),
+			zap.Uint64("message_id", row.MessageID),
 			zap.Int64("part_id", partID),
 		)
 		return nil, fmt.Errorf("%w: row has no inline data and no storage key", ErrBlobMissing)
