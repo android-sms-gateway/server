@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -364,6 +365,80 @@ func TestAttachmentBlobMissingReturns500(t *testing.T) {
 	require.Equal(t, fiber.StatusInternalServerError, getStatus)
 	require.JSONEq(t, `{"message":"failed to handle inbox request"}`, string(getRaw))
 	require.Equal(t, 1, env.logs.FilterMessage("attachment blob missing").Len())
+}
+
+// labeledUploadBody builds a device upload with caller-chosen partID.
+func labeledUploadBody(extID string, partID int, payload string) string {
+	return `[{"id":"` + extID + `","type":"MMS_DOWNLOADED","sender":"+79990001234",` +
+		`"content":"encrypted","isEncrypted":true,"createdAt":"2026-10-21T10:30:00Z",` +
+		`"attachments":[{"partId":` + strconv.Itoa(partID) + `,"contentType":"image/jpeg","name":"part001",` +
+		`"data":"` + payload + `"}]}]`
+}
+
+// TestAttachmentSameExtIDTwoDevices pins the PR #491 regression at the
+// handler level: same ext_id uploaded from two devices (device 2 via a
+// scoped app whose deviceauth/userauth locals it owns), disjoint partIds.
+// GET must serve each part from the row that carries it.
+func TestAttachmentSameExtIDTwoDevices(t *testing.T) {
+	t.Parallel()
+
+	env := newAttachmentEnv(t)
+	const device2 = "dev-test-0000000002"
+	require.NoError(t, env.db.Exec(
+		`INSERT INTO devices (id, user_id) VALUES (?, ?)`, device2, testUserID,
+	).Error)
+
+	// Upload as device 1 (default env identity), then as device 2.
+	status, raw := postUploadBody(t, env, labeledUploadBody("msg-shared", 1, "dev1-part1"))
+	require.Equal(t, fiber.StatusCreated, status, "body: %s", raw)
+
+	app2 := fiber.New(fiber.Config{
+		ErrorHandler: func(c *fiber.Ctx, err error) error {
+			code := fiber.StatusInternalServerError
+			if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
+				code = fiberErr.Code
+			}
+			return c.Status(code).JSON(&fiber.Map{"message": err.Error()})
+		},
+	})
+	app2.Use(func(c *fiber.Ctx) error {
+		permissions.SetScopes(c, []string{permissions.ScopeAll})
+		userauth.SetUserID(c, testUserID)
+		c.Locals(deviceauth.LocalsDevice, devices.Device{
+			DeviceInput: devices.DeviceInput{ID: device2, UserID: testUserID},
+		})
+		return c.Next()
+	})
+	validate := validator.New()
+	inbox.NewMobileController(env.svc, zap.NewNop(), validate).
+		Register(app2.Group("/mobile/v1/inbox"))
+	inbox.NewThirdPartyController(env.svc, zap.NewNop(), validate).
+		Register(app2.Group("/3rdparty/v1/inbox"))
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/mobile/v1/inbox",
+		strings.NewReader(labeledUploadBody("msg-shared", 7, "dev2-part7")),
+	)
+	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	resp, err := app2.Test(req, 30000)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	raw, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusCreated, resp.StatusCode, "body: %s", raw)
+
+	getStatus, getRaw, _ := getAttachment(t, env, "msg-shared", 1)
+	require.Equal(t, fiber.StatusOK, getStatus, "body: %s", getRaw)
+	require.Equal(t, []byte("dev1-part1"), getRaw)
+
+	getStatus, getRaw, _ = getAttachment(t, env, "msg-shared", 7)
+	require.Equal(t, fiber.StatusOK, getStatus, "body: %s", getRaw)
+	require.Equal(t, []byte("dev2-part7"), getRaw,
+		"part existing only on the second handset must not 404")
+
+	getStatus, _, _ = getAttachment(t, env, "msg-shared", 99)
+	require.Equal(t, fiber.StatusNotFound, getStatus)
 }
 
 // TestAttachmentUnknownPartIs404 pins that the 404 behavior for an unknown

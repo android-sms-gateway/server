@@ -11,6 +11,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// candidateProbeLimit caps how many competing attachment rows
+// findAttachmentByExtID fetches: 1 proves existence, 2 proves ambiguity.
+const candidateProbeLimit = 2
+
 // Repository provides data access for inbox messages. It touches only the
 // database: the blob store and its metrics stay out of this layer, and the
 // retention orchestration that needs them lives at service level.
@@ -119,26 +123,41 @@ func (r *Repository) list(userID string, filter ListFilter, opts ListOptions) ([
 	return result, total, nil
 }
 
-// findMessageByExtID finds a message by external ID, verifying user ownership via device join.
-func (r *Repository) findMessageByExtID(
+// findAttachmentByExtID resolves an attachment by external message ID,
+// part ID and owning user, across every device row carrying that ext_id.
+// Since d5c5a11 the same MMS carries the same public ID on every handset
+// while partIds stay handset-local, so the ext_id alone is ambiguous:
+// the row that actually owns the part must win. Ties (same partId on
+// several handsets, different bytes) resolve deterministically to the
+// lowest inbox id; there is no device signal in the request to do
+// better (option B, logged conflict C1). Two rows are fetched so the
+// caller can warn when a tie exists: candidates > 1 means the ext_id +
+// partId pair is ambiguous across the user's devices. Returns the
+// winning attachment row (its MessageID is the parent message id) and
+// the candidate count capped at 2.
+func (r *Repository) findAttachmentByExtID(
 	ctx context.Context,
 	extID string,
 	userID string,
-) (*Message, error) {
-	var msg messageModel
+	partID int64,
+) (*attachmentModel, int, error) {
+	var atts []attachmentModel
 	err := r.db.WithContext(ctx).
+		Table("inbox_attachments").
+		Select("inbox_attachments.*, inbox.id AS message_id").
+		Joins("JOIN inbox ON inbox.id = inbox_attachments.message_id").
 		Joins("JOIN devices ON inbox.device_id = devices.id").
-		Where("inbox.ext_id = ? AND devices.user_id = ?", extID, userID).
-		Preload("Attachments").
-		First(&msg).Error
+		Where("inbox.ext_id = ? AND devices.user_id = ? AND inbox_attachments.part_id = ?", extID, userID, partID).
+		Order("inbox.id ASC").
+		Limit(candidateProbeLimit).
+		Scan(&atts).Error
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("failed to find inbox message: %w", err)
+		return nil, 0, fmt.Errorf("failed to find attachment: %w", err)
 	}
-	domain := msg.toDomain()
-	return &domain, nil
+	if len(atts) == 0 {
+		return nil, 0, ErrNotFound
+	}
+	return &atts[0], len(atts), nil
 }
 
 // findMessageIDByExtID returns the database id of an inbox message by its
